@@ -322,6 +322,9 @@ table.sheet td.b{font-weight:700}
 .login h2{font-size:17px;margin-bottom:2px}
 .login .fld{margin-top:14px}
 .login .btn{width:100%;margin-top:18px;height:38px}
+.login .btn.s{margin-top:12px;height:32px}
+.login .lead{margin-top:6px}
+.login input.pin{height:48px;font-size:24px;letter-spacing:.6em;text-align:center;padding-left:.6em}
 .err{color:var(--shu);font-size:13px;min-height:20px;margin-top:8px}
 
 /* ---------- せまい窓（見本をチャットの横で開いた時など）でも、くずれないように ---------- */

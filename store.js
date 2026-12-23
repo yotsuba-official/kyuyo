@@ -133,8 +133,8 @@ function initFirebase(){
       fbAuth = firebase.auth();
       fbRoot = firebase.database().ref("data");
       Store.mode = "firebase";
-      /* ブラウザを閉じたら、ログインも切れるようにする（給与のデータなので） */
-      return fbAuth.setPersistence(firebase.auth.Auth.Persistence.SESSION);
+      /* 1回ログインしたパソコンは覚えておく。そのかわり、開くたびに4けたの暗証番号をたずねる（app.js の gate） */
+      return fbAuth.setPersistence(firebase.auth.Auth.Persistence.LOCAL);
     })
     .then(function(){
       return new Promise(function(res){ var off = fbAuth.onAuthStateChanged(function(u){ Store.user = u; off(); res(); }); });
@@ -143,7 +143,43 @@ function initFirebase(){
 Store.signIn = function(email, pw){
   return fbAuth.signInWithEmailAndPassword(email, pw).then(function(c){ Store.user = c.user; });
 };
-Store.signOut = function(){ Store.user = null; Store.db = null; loaded = {}; return fbAuth ? fbAuth.signOut() : Promise.resolve(); };
+Store.signOut = function(){ kv("sessionStorage", K_OPEN, null); Store.user = null; Store.db = null; loaded = {}; return fbAuth ? fbAuth.signOut() : Promise.resolve(); };
+/* ---------- 4けたの暗証番号（画面の鍵）----------
+   メールとパスワードで入ったことのあるパソコンで、次から番号だけで開けるようにするもの。
+   番号そのものは、プログラムにもデータベースにも書かない。data/lock に { salt, hash }（元に戻せない形）だけを置く。
+   data/ の下なので、名簿の人がログインしたパソコンでしか読めない。番号だけ知っていても、ほかのパソコンからは入れない。 */
+var PIN_MAX = 5, K_FAIL = "omakase-kyuyo.pinfail", K_OPEN = "omakase-kyuyo.open";
+function kv(st, k, v){ try { var s = window[st]; if (v === undefined) return s.getItem(k); if (v === null) s.removeItem(k); else s.setItem(k, v); } catch (e) {} return null; }
+function uid(){ return Store.user ? String(Store.user.uid || Store.user.email) : ""; }
+function hex(buf){ return Array.prototype.map.call(new Uint8Array(buf), function(b){ return ("0" + b.toString(16)).slice(-2); }).join(""); }
+function pinHash(pin, salt){
+  var enc = new TextEncoder();
+  return crypto.subtle.importKey("raw", enc.encode(String(pin)), "PBKDF2", false, ["deriveBits"])
+    .then(function(k){ return crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: enc.encode(salt), iterations: 210000 }, k, 256); }).then(hex);
+}
+Store.pinOk = function(pin){ return /^\d{4}$/.test(String(pin || "")); };
+Store.getLock = function(){ return fbRoot.child("lock").once("value").then(function(s){ var v = s.val(); return v && v.salt && v.hash ? v : null; }); };
+Store.setPin = function(pin){
+  if (!Store.pinOk(pin)) return Promise.reject(new Error("数字4けたで入れてください"));
+  var salt = hex(crypto.getRandomValues(new Uint8Array(16)));
+  return pinHash(pin, salt).then(function(h){ return fbRoot.child("lock").set({ salt: salt, hash: h }); }).then(function(){ Store.markOpen(); });
+};
+/* 返すもの：{ ok } か { ok:false, left:あと何回 }。続けて5回まちがえたら、ログインを切る */
+Store.checkPin = function(pin, lock){
+  var n = Number(kv("localStorage", K_FAIL)) || 0;
+  return pinHash(pin, lock.salt).then(function(h){
+    if (h === lock.hash) { Store.markOpen(); return { ok: true }; }
+    n++; kv("localStorage", K_FAIL, String(n));
+    if (n < PIN_MAX) return { ok: false, left: PIN_MAX - n };
+    kv("localStorage", K_FAIL, null);
+    return Store.signOut().then(function(){ return { ok: false, left: 0 }; });
+  });
+};
+/* このタブを開いているあいだは、読み直しても番号をたずねない */
+Store.markOpen = function(){ kv("localStorage", K_FAIL, null); kv("sessionStorage", K_OPEN, uid()); };
+Store.isOpen = function(){ return !!uid() && kv("sessionStorage", K_OPEN) === uid(); };
+Store.lockNow = function(){ kv("sessionStorage", K_OPEN, null); Store.db = null; loaded = {}; };
+
 /* ログインしたあとに、設定と社員を読む。はじめての時は、空のデータを作る */
 Store.loadAll = function(){
   if (Store.mode !== "firebase") return Promise.resolve();
@@ -198,14 +234,14 @@ Store.log = function(what){
 /* バックアップ：すべてを1つのファイルにする */
 Store.exportAll = function(){
   if (Store.mode !== "firebase") return Promise.resolve(clean(Store.db));
-  return fbRoot.once("value").then(function(s){ return s.val() || {}; });
+  return fbRoot.once("value").then(function(s){ var o = s.val() || {}; delete o.lock; return o; });   /* 暗証番号は、バックアップに入れない */
 };
 /* バックアップから戻す：今のデータを、ファイルの内容で置き換える */
 Store.importAll = function(obj){
   if (!obj || !obj.settings || !obj.settings.payItems) return Promise.reject(new Error("給与アプリのバックアップではないようです"));
   var db = fixDb(clean(obj));
   if (Store.mode === "firebase") {
-    return fbRoot.set(clean(db)).then(function(){ Store.db = db; Store.db.months = {}; loaded = {}; });
+    return Store.getLock().then(function(lock){ var o = clean(db); if (lock) o.lock = lock; return fbRoot.set(o); }).then(function(){ Store.db = db; Store.db.months = {}; loaded = {}; });
   }
   Store.db = db; saveLocal();
   return Promise.resolve();

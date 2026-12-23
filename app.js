@@ -150,7 +150,7 @@ function navHtml(){
     '<div class="grp">年間</div>' + it("bonus", "賞与") + it("year", "年間集計") + it("nencho", "年末調整") + it("todoke", "届出") +
     '<div class="grp">台帳</div>' + it("people", "社員") + it("nenji", "年次更新", 0, false, Store.db ? njDue() : 0) + it("setup", "設定") +
     '<details class="keys"><summary>キー操作</summary><dl><dt>/</dt><dd>氏名で絞り込み</dd><dt>↑ ↓</dt><dd>一覧の行を移動</dd><dt>[ ]</dt><dd>前の月・次の月</dd><dt>Esc</dt><dd>詳細を閉じる</dd></dl></details>' +
-    '<div class="foot">' + (Store.mode === "firebase" ? esc(Store.who()) + '<br><button class="btn o s" data-act="signOut" style="margin-top:6px">ログアウト</button>' :
+    '<div class="foot">' + (Store.mode === "firebase" ? esc(Store.who()) + '<br><button class="btn o s" data-act="lockNow" style="margin-top:6px">画面をロック</button> <button class="btn o s" data-act="signOut" style="margin-top:6px">ログアウト</button>' :
       (demo ? "サンプルデータで表示中" : "試用モード") + "<br>" + (Store.canSave ? "このPCに保存" : "保存されません")) + '</div></nav>';
 }
 function md(ds){ var p = String(ds).split("-"); return Number(p[1]) + "月" + Number(p[2]) + "日（" + KQ.WD[new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2])).getDay()] + "）"; }
@@ -703,6 +703,7 @@ function viewSetup(){
       '<table class="e" style="max-width:720px;margin-top:10px"><thead><tr><th>表</th><th>入っている年</th></tr></thead><tbody><tr><td>計算式（電子計算機の特例）</td><td>' + nm(KQ.TAX) + '</td></tr><tr><td>月額表</td><td>' + nm(KQ.GETSU) + '</td></tr><tr><td>賞与の算出率表</td><td>' + nm(KQ.BONUS_TAX) + '</td></tr><tr><td>年末調整</td><td>' + nm(NE.TABLE) + '</td></tr></tbody></table>' +
       '<p class="lead" style="margin-top:10px">表は、支払日の年のものを使います。表がない年は、直近の年の表で計算し、「要確認」に出します。新しい年の表は「年次更新」で追加します。</p><div class="row" style="margin-top:10px"><button class="btn o" data-act="njGo" data-tab="nenji" data-sub="tables">年次更新で表を追加・修正</button></div></div>';
   } else if (ui.setupTab === "data") {
+    if (Store.mode === "firebase") h += '<div class="card"><h3>暗証番号</h3><p class="lead">アプリを開く時の、4けたの番号です。変えると、すべてのパソコンで新しい番号になります。</p><div class="row" style="margin-top:10px"><button class="btn o" data-act="changePin">暗証番号を変える</button></div></div><div class="gap"></div>';
     h += '<div class="card"><h3>バックアップ</h3><p class="lead">設定・社員・月ごとの計算を、1つのファイルに保存します。給与の金額が含まれるため、保管場所に注意してください。</p><div class="row" style="margin-top:10px"><button class="btn" data-act="backup">バックアップを保存</button><label class="btn o" tabindex="0">バックアップから戻す<input type="file" id="restoreFile" accept=".json,application/json" hidden></label></div></div><div class="gap"></div>';
     if (Store.mode === "local") h += '<div class="card"><h3>サンプルデータ</h3><p class="lead">今は、' + (Store.db.meta.demo ? "サンプルの社員と日報が入っています。" : "サンプルデータは入っていません。") + '</p><div class="row" style="margin-top:10px"><button class="btn o" data-act="resetDemo">サンプルデータに戻す</button><button class="btn o" data-act="resetEmpty">すべて削除して、空の状態にする</button></div></div><div class="gap"></div>';
     h += '<div class="card"><h3>データの保存先</h3><p class="lead">' + (Store.mode === "firebase" ? "Firebase（ログインした事務担当者だけが閲覧できます）" : "このPCのブラウザ内（試用モード）。ほかのPCからは見えません。本番では Firebase に接続します。") + '</p></div>';
@@ -716,14 +717,14 @@ function viewSetup(){
 /* ================= ログイン（本番だけ）================= */
 function viewLogin(){
   root.innerHTML = '<div class="loginwrap"><div class="side"><h1>' + esc(CFG.appName || "おまかせ給与") + '</h1><p>給与計算・明細・年末調整</p><div class="ft">登録された事務担当者だけが利用できます。</div></div>' +
-    '<form class="login" id="loginForm"><h2>ログイン</h2>' +
+    '<form class="login" id="loginForm"><h2>ログイン</h2><p class="lead">このパソコンでは、はじめの1回だけ入れます。次からは4けたの暗証番号だけで開けます。</p>' +
     '<div class="fld"><label for="lgMail">メールアドレス</label><input id="lgMail" type="email" autocomplete="username" required></div>' +
     '<div class="fld"><label for="lgPw">パスワード</label><input id="lgPw" type="password" autocomplete="current-password" required></div>' +
     '<button class="btn" type="submit">ログイン</button><div class="err" role="alert">' + esc(ui.loginErr) + '</div></form></div>';
   document.getElementById("loginForm").addEventListener("submit", function(ev){
     ev.preventDefault();
     Store.signIn(document.getElementById("lgMail").value.trim(), document.getElementById("lgPw").value)
-      .then(start)
+      .then(function(){ return gate(true); })
       .catch(function(e){
         ui.loginErr = e && e.code === "PERMISSION_DENIED" ? "このメールは、事務所の名簿に入っていません。" : "ログインできませんでした。メールとパスワードを確かめてください。";
         if (e && e.code === "PERMISSION_DENIED") Store.signOut();
@@ -732,8 +733,59 @@ function viewLogin(){
   });
 }
 
+/* ---------- 4けたの暗証番号 ---------- */
+function pinPage(inner){
+  root.innerHTML = '<div class="loginwrap"><div class="side"><h1>' + esc(CFG.appName || "おまかせ給与") + '</h1><p>給与計算・明細・年末調整</p><div class="ft">' + esc(Store.who()) + '</div></div><form class="login" id="pinForm" autocomplete="off">' + inner + '</form></div>';
+}
+function pinField(id, label){ return '<div class="fld"><label for="' + id + '">' + label + '</label><input id="' + id + '" class="pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off" required></div>'; }
+function digits(el){ el.value = el.value.replace(/[０-９]/g, function(c){ return String.fromCharCode(c.charCodeAt(0) - 0xFEE0); }).replace(/\D/g, "").slice(0, 4); return el.value; }
+/* ログインのあと：番号がまだ無ければ決める。あれば、番号をたずねる（パスワードで入った直後と、このタブで開いたあとは、たずねない） */
+function gate(fresh){
+  return Store.getLock().then(function(lock){
+    if (!lock) { viewSetPin(false); return; }
+    if (fresh) Store.markOpen();
+    if (Store.isOpen()) return start();
+    viewPin(lock, "");
+  });
+}
+function viewPin(lock, err){
+  pinPage('<h2>暗証番号</h2>' + pinField("pin1", "数字4けた") + '<button class="btn" type="submit">開く</button><div class="err" role="alert">' + esc(err) + '</div><button class="btn o s" type="button" id="pinOther">番号を忘れた・別の人で入る</button>');
+  var f = document.getElementById("pinForm"), el = document.getElementById("pin1"), busy = false;
+  function go1(){
+    if (busy || el.value.length !== 4) return;
+    busy = true;
+    Store.checkPin(el.value, lock).then(function(r){
+      if (r.ok) return start();
+      if (!r.left) { ui.loginErr = "暗証番号を5回まちがえたので、ログインを切りました。メールとパスワードで入り直してください。"; viewLogin(); return; }
+      viewPin(lock, "番号がちがいます。あと" + r.left + "回まちがえると、ログインが切れます。");
+    }).catch(function(e){ busy = false; toast("開けませんでした。" + (e && e.message || "")); });
+  }
+  el.addEventListener("input", function(){ digits(el); go1(); });
+  f.addEventListener("submit", function(ev){ ev.preventDefault(); digits(el); go1(); });
+  document.getElementById("pinOther").addEventListener("click", function(){ Store.signOut().then(function(){ ui.loginErr = ""; viewLogin(); }); });
+  el.focus();
+}
+function viewSetPin(change, err){
+  pinPage('<h2>暗証番号を' + (change ? "変える" : "決める") + '</h2><p class="lead">次から、この4けただけで開けます。番号は、ログインする全員で同じです。</p>' + pinField("pin1", "数字4けた") + pinField("pin2", "もう一度") +
+    '<button class="btn" type="submit">この番号にする</button><div class="err" role="alert">' + esc(err || "") + '</div>' + (change ? '<button class="btn o s" type="button" id="pinBack">やめる</button>' : ""));
+  var a = document.getElementById("pin1"), b = document.getElementById("pin2");
+  [a, b].forEach(function(x){ x.addEventListener("input", function(){ digits(x); if (x === a && a.value.length === 4) b.focus(); }); });
+  if (change) document.getElementById("pinBack").addEventListener("click", function(){ render(); });
+  document.getElementById("pinForm").addEventListener("submit", function(ev){
+    ev.preventDefault();
+    if (!Store.pinOk(a.value)) { viewSetPin(change, "数字4けたで入れてください。"); return; }
+    if (a.value !== b.value) { viewSetPin(change, "2つの番号がちがいます。もう一度入れてください。"); return; }
+    Store.setPin(a.value).then(function(){
+      if (change) { Store.log("暗証番号を変えた"); render(); toast("暗証番号を変えました"); return; }
+      return start();
+    }).catch(function(e){ viewSetPin(change, "保存できませんでした。" + (e && e.message || "")); });
+  });
+  a.focus();
+}
+
 /* ================= 画面を出す ================= */
 function render(){
+  if (!Store.db) return;   /* ロック中は、中身を出さない */
   var pane = root.querySelector(".pane"), st = pane ? pane.scrollTop : 0;
   var view = { home: viewHome, time: viewTime, pay: viewPay, slips: viewSlips, bonus: viewBonus, year: viewYear, nencho: viewNencho, todoke: viewTodoke, people: viewPeople, nenji: viewNenji, setup: viewSetup }[ui.tab] || viewHome;
   var body = view();
@@ -743,7 +795,7 @@ function render(){
   if (ui.edit) { var inp = document.getElementById("ed_" + ui.edit); if (inp) { inp.focus(); inp.select(); } }
   maybeCheck();
 }
-function refresh(){ Y = null; NX = null; TX = null; recalc(); render(); }
+function refresh(){ if (!Store.db) return; Y = null; NX = null; TX = null; recalc(); render(); }
 /* 表の中を Tab で進んでいる時に、作り直しで入力の場所を見失わないようにする */
 function renderKeep(){
   setTimeout(function(){
@@ -823,7 +875,7 @@ function checkNippo(){
     ui.chk[ym] = { at: Date.now(), err: Store.nippoErrText(e) };
     return ui.chk[ym];
   }).then(function(d){
-    if (ui.ym === ym) { M.issues = issues(); render(); }
+    if (ui.ym === ym && Store.db) { M.issues = issues(); render(); }
     return d;
   });
 }
@@ -861,6 +913,11 @@ var act = {
   payFilter: function(d){ ui.payFilter = d.k; render(); },
   setupTab: function(d){ ui.setupTab = d.k; render(); },
   print: function(){ doPrint(); },
+  lockNow: function(){
+    var go2 = function(){ ui.empDirty = false; ui.lawDirty = false; ui.emp = null; ui.law = null; M = null; Y = null; NX = null; TX = null; Store.lockNow(); gate(false).catch(function(){ toast("つながりませんでした。インターネットを確かめてください。"); }); };
+    if (ui.empDirty || ui.lawDirty) ask("保存していない変更があります", "変更を破棄して、画面をロックしますか？", "破棄する", true).then(function(ok){ if (ok) go2(); }); else go2();
+  },
+  changePin: function(){ viewSetPin(true); },
   signOut: function(){ Store.signOut().then(function(){ ui.loginErr = ""; viewLogin(); }); },
 
   fetchNippo: function(){
@@ -1961,7 +2018,13 @@ if (CFG.firebase && !CFG.firebase.apiKey) {
     '<div class="login"><h2>準備中です</h2><p>つなぐ先の設定が、まだ終わっていません。<br>設定が終わると、ここにログインの画面が出ます。</p></div></div>';
 } else
 Store.init().then(function(){
-  if (Store.mode === "firebase" && !Store.user) { viewLogin(); return; }
+  if (Store.mode === "firebase") {
+    if (!Store.user) { viewLogin(); return; }
+    return gate(false).catch(function(e){
+      if (!e || e.code !== "PERMISSION_DENIED") throw e;
+      return Store.signOut().then(function(){ ui.loginErr = "このメールは、事務所の名簿に入っていません。"; viewLogin(); });
+    });
+  }
   return start();
 }).catch(function(e){
   root.innerHTML = '<p style="padding:40px">はじめられませんでした。<br><span class="muted">' + esc(e && e.message || e) + '</span></p>';
