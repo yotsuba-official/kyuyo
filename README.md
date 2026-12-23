@@ -11,14 +11,12 @@
 | データの置き場 | Realtime Database `https://yotsuba-kyuyo-default-rtdb.firebaseio.com`（米国 us-central1。日報と同じ場所） |
 | 守りのルール | `database.rules.json` と同じものを公開済み。`data/` は `admins/{UID}` にいる人だけ。`admins` は Firebase の画面からだけ直せる |
 | ログイン | メールとパスワードだけ。**自分で登録する・自分で消す、はオフ**（Authentication → 設定 → ユーザー アクション）。ログインする人は、Firebase の画面で足す |
-| ウェブアプリ | 「おまかせ給与」を登録済み。`config.js` に、apiKey いがいを入れてある |
-| GitHub の箱 | `yotsuba-official/kyuyo`（Public）。アドレスは `https://yotsuba-official.github.io/kyuyo/`（GitHub Pages を有効にしてから） |
+| ウェブアプリ | 「おまかせ給与」を登録済み。`config.js` に入れてある（apiKey は、公開してよい「つなぐ先の番号」。データを守るのは、ログインと守りのルール） |
+| GitHub の箱 | `yotsuba-official/kyuyo`（Public）。アドレスは `https://yotsuba-official.github.io/kyuyo/`（GitHub Pages は main・/(root)。12月24日に有効にした） |
 
 **まだのこと（2026年12月24日）**
-1. `config.js` の `apiKey` が空（Firebase の画面 → プロジェクトの設定 → マイアプリ → おまかせ給与 の `apiKey` を入れる）。空のあいだは「準備中です」の画面だけが出る
-2. ログインする人を Firebase の Authentication で足して、その UID を `admins/{UID}: true` に入れる
-3. GitHub へ push して、Pages を有効にする
-4. 本物の給料を入れる前に、Blaze プラン＋毎日の自動バックアップにする（日報と同じ形）
+1. ログインする人を Firebase の Authentication で足して、その UID を `admins/{UID}: true` に入れる
+2. 本物の給料を入れる前に、Blaze プラン＋毎日の自動バックアップにする（日報と同じ形）
 
 ## ファイル
 | ファイル | 内容 |
@@ -242,7 +240,7 @@ python3 test/crosscheck.py 20000     ← 別の言葉（Python）で計算し直
 - 作った Excel は、openpyxl と LibreOffice で開けることを確かめた（本物の Excel では開いていない）
 
 ## まだ確かめていないこと
-- 本物の Firebase につないだ動き（にせものの Firebase では、ログイン・保存・読み直し・名簿にいない人を止める・賞与と年間集計、を確かめた）。プロジェクトは作ったが、apiKey とログインする人がまだなので、ログインしてからの動きは見ていない
+- 本物の Firebase につないだ動き（にせものの Firebase では、ログイン・保存・読み直し・名簿にいない人を止める・賞与と年間集計、を確かめた）。つなぐ先は入れたが、ログインしてからの動きは、まだ見ていない
 - 本物の日報データは、**時間のまとめが日報の管理画面と同じになること**まで確かめた（上の「本物の日報でのたしかめ」）。公開したアドレスの画面から「日報アプリから取り込む」を押す所は、push してから
 - 会社の本当の給与の決まり（倍率・手当の金額は、仮の数字。設定で直せる）
 - **ミロクの明細との見比べ（給与・賞与とも）。「給与計算 → 他ソフトと照合」で、同じ月を1円単位で比べる。これが済むまで、「1円もずれない」とは言えない**

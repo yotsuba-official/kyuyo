@@ -9,7 +9,7 @@ window.KQ_CONFIG = {
      Firebase の画面（プロジェクトの設定 → マイアプリ → おまかせ給与）の firebaseConfig と同じ内容。
      ※ 事務所のパスワードや、サービスアカウントの鍵は、ここに書かない */
   firebase: {
-    apiKey: "",
+    apiKey: "AIzaSyD1uycazbTYOEI6zQEDcG0vKHZMZeBW6u0",
     authDomain: "yotsuba-kyuyo.firebaseapp.com",
     databaseURL: "https://yotsuba-kyuyo-default-rtdb.firebaseio.com",
     projectId: "yotsuba-kyuyo",
