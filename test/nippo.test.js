@@ -57,5 +57,20 @@ eq("班に1人足すと、職長の手当の数が変わる。行が変わって
 eq("社員の名前を渡さない時は、行の差だけを返す", KQ.nippoDiff(OLD, edited, S).affected, []);
 eq("写しが空でも、落ちない", [KQ.nippoDiff([], [], S, EMPS).same, KQ.nippoDiff(null, OLD.slice(0, 3), S, EMPS).add], [true, 3]);
 
+console.log("■ 日報の名簿とのくらべ方");
+var W = [{ key: "w001", name: "田中", kubun: "自社", active: true }, { key: "w002", name: "田中璃", kubun: "自社", active: true }, { key: "w003", name: "鈴木", kubun: "自社", active: false },
+  { key: "w004", name: "協力の人", kubun: "協力", active: true }, { key: "w005", name: "外注の人", kubun: "外注協力", active: true }, { key: "w006", name: "社長", kubun: "自社", active: true }];
+var nm = function(a){ return a.map(function(x){ return x.name; }); };
+var R0 = KQ.rosterDiff(W, {}, []);
+eq("社員が空の時：自社で、隠していない3人だけが「まだ入っていない人」（協力会社・隠した人は出ない）", [R0.self, R0["in"], nm(R0.add), R0.hidden.length, R0.missing.length], [3, 0, ["田中", "田中璃", "社長"], 0, 0]);
+var E = { a: { id: "a", name: "田中 太郎", nippoName: "田中", payType: "daily", active: true } };
+var R1 = KQ.rosterDiff(W, E, ["社長"]);
+eq("氏名をフルネームに直しても「日報での名前」で結びつく。1字ちがいの「田中璃」は別の人。対象外の人は、足す人に出ない", [R1["in"], nm(R1.add), nm(R1.skipped)], [1, ["田中璃"], ["社長"]]);
+var E2 = { a: { id: "a", name: "鈴木", nippoName: "鈴木", payType: "daily", active: true }, b: { id: "b", name: "名簿にない人", payType: "daily", active: true }, c: { id: "c", name: "事務の人", payType: "monthly", active: true },
+  d: { id: "d", name: "やめた人", payType: "daily", active: false }, e: { id: "e", name: "鈴木2", nippoName: "鈴木2", payType: "daily", active: true, leave: "2026-11-30" } };
+var R2 = KQ.rosterDiff(W, E2, []);
+eq("日報で隠された人・名簿に同じ名前がない人を知らせる。月給の人・退職した人は、知らせない", [nm(R2.hidden), nm(R2.missing)], [["鈴木"], ["名簿にない人"]]);
+eq("名簿が空・読めない時も、落ちない", [KQ.rosterDiff(null, null, null).self, KQ.rosterDiff([null, {}], {}, []).self], [0, 0]);
+
 console.log("\n結果：○ " + ok + "　× " + ng);
 process.exit(ng ? 1 : 0);
