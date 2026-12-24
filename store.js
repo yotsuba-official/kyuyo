@@ -53,6 +53,7 @@ function fixSettings(s){
   s.rules.minWage = arr(s.rules.minWage);
   s.rules.holidayAdd = arr(s.rules.holidayAdd); s.rules.holidayDel = arr(s.rules.holidayDel);
   s.law = fixLaw(s.law);
+  s.nippoSkip = arr(s.nippoSkip);   /* 日報の名簿にいるが、給与の対象外にした人の名前 */
   s.payItems = arr(s.payItems); if (!s.payItems.length) s.payItems = d.payItems;
   s.payItems.forEach(function(i){ if (i.kinds) i.kinds = arr(i.kinds); });
   s.rates = s.rates || {};
@@ -63,7 +64,7 @@ function fixMonth(m){
   m = m || {};
   m.status = m.status || "open";
   m.manual = m.manual || {};
-  if (m.nippo) m.nippo.rows = arr(m.nippo.rows);
+  if (m.nippo) { m.nippo.rows = arr(m.nippo.rows); if (m.nippo.upd) m.nippo.upd.names = arr(m.nippo.upd.names); }
   if (m.final) m.final.people = arr(m.final.people);
   if (m.check) m.check.rows = m.check.rows || {};
   return m;
@@ -202,6 +203,18 @@ Store.loadMonth = function(ym){
     loaded[ym] = true;
   });
 };
+/* 自動で書きこむ前に、サーバーの今の中身を読み直す（別のパソコンで締めた・直したあとに、古い中身で上書きしないため） */
+Store.reloadMonth = function(ym){
+  if (Store.mode !== "firebase") return Promise.resolve();
+  return fbRoot.child("months/" + ym).once("value").then(function(s){
+    if (s.val()) Store.db.months[ym] = fixMonth(s.val()); else delete Store.db.months[ym];
+    loaded[ym] = true;
+  });
+};
+Store.reloadEmployees = function(){
+  if (Store.mode !== "firebase") return Promise.resolve();
+  return fbRoot.child("employees").once("value").then(function(s){ Store.db.employees = s.val() || {}; fixDb(Store.db); });
+};
 /* その月を、もう読んであるか（試用モードは、いつも全部ある） */
 Store.has = function(ym){ return Store.mode !== "firebase" || !!loaded[ym]; };
 Store.loadMonths = function(list){
@@ -253,12 +266,23 @@ Store.resetLocal = function(kind){
 };
 
 /* ---------- 日報アプリから読む（読むだけ）---------- */
-Store.fetchNippo = function(ym){
-  var url = String(CFG.nippoDbUrl || "").replace(/\/$/, "") + "/nippo/" + ym + "/rows.json";
+function readNippo(path){
+  var url = String(CFG.nippoDbUrl || "").replace(/\/$/, "") + "/" + path + ".json";
   return fetch(url, { cache: "no-store" }).then(function(r){
     if (!r.ok) { var e = new Error("日報アプリから読めませんでした（" + r.status + "）"); e.status = r.status; throw e; }
     return r.json();
-  }).then(function(v){ return arr(v); });
+  });
+}
+Store.fetchNippo = function(ym){ return readNippo("nippo/" + ym + "/rows").then(function(v){ return arr(v); }); };
+/* 日報の名簿。使う項目だけを取り出す（保存はしない。社員に入れた名前だけが、給与のほうに残る） */
+Store.fetchWorkers = function(){
+  return readNippo("master/workers").then(function(v){
+    v = v || {};
+    return Object.keys(v).filter(function(k){ return v[k] && v[k].name; }).map(function(k){
+      var w = v[k];
+      return { key: k, name: String(w.name).trim(), kubun: w.kubun || "", shozoku: w.shozoku || "", joch: w.joch || "", active: w.active !== false };
+    });
+  });
 };
 /* 読めなかった時に、画面に出す言葉 */
 Store.nippoErrText = function(e){

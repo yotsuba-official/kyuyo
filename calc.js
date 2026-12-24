@@ -272,6 +272,33 @@ KQ.nippoDiff = function(oldRows, newRows, S, empNames){
   return out;
 };
 
+/* ================= 日報の名簿とのくらべ方 =================
+   workers＝日報の名簿 [{ key, name, kubun, shozoku, joch, active }]、emps＝社員、skip＝給与の対象外にした名前の並び
+   日報は名前の字で人を結びつけているので、ここでも名前の字だけでくらべる（1字ちがえば別の人）。
+   返すもの：self（自社で、隠していない人の数）／in（そのうち社員に入っている数）／add（まだ入っていない人）／
+            skipped（対象外にした人）／hidden（日報で隠されたのに、社員では在籍中の人）／
+            missing（日報の名簿に同じ名前がない、在籍中の人。月給の人は、日報を出さないことがあるので数えない） */
+KQ.rosterDiff = function(workers, emps, skip){
+  var byName = {}, W = {}, sk = {}, out = { self: 0, "in": 0, add: [], skipped: [], hidden: [], missing: [] };
+  (skip || []).forEach(function(n){ sk[n] = 1; });
+  Object.keys(emps || {}).forEach(function(k){ var e = emps[k]; byName[e.nippoName || e.name] = e; });
+  (workers || []).forEach(function(w){
+    if (!w || !w.name) return;
+    if (!W[w.name] || W[w.name].active === false) W[w.name] = w;
+    if (w.kubun !== "自社" || w.active === false) return;
+    out.self++;
+    if (byName[w.name]) out["in"]++;
+    else (sk[w.name] ? out.skipped : out.add).push(w);
+  });
+  Object.keys(byName).forEach(function(n){
+    var e = byName[n], w = W[n];
+    if (e.active === false || e.leave) return;
+    if (w && w.active === false) out.hidden.push(e);
+    else if (!w && e.payType !== "monthly") out.missing.push(e);
+  });
+  return out;
+};
+
 /* 空のまとめ（その月に日報が1枚もない人用） */
 KQ.emptyAtt = function(n){
   return { n: n, kinds: {}, wdNet: 0, hdNet: 0, late: 0, early: 0, total: 0, offMap: {}, offDates: {},

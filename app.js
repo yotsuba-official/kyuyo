@@ -8,7 +8,7 @@ var KQ = window.KQ, Store = window.KQ_STORE, CFG = window.KQ_CONFIG || {};
 var IN_ARTIFACT = !!window.claude || /claude|anthropic/i.test(location.hostname);
 var root = document.getElementById("app"), overlay = document.getElementById("overlay");
 var TABS = ["home", "time", "pay", "slips", "bonus", "year", "nencho", "todoke", "people", "nenji", "setup"];
-var ui = { tab: "home", ym: null, sel: null, edit: null, slipTab: "slip", setupTab: "rule", emp: null, checked: null, loginErr: "",
+var ui = { tab: "home", auto: {}, roster: null, pick: null, ym: null, sel: null, edit: null, slipTab: "slip", setupTab: "rule", emp: null, checked: null, loginErr: "",
   year: null, yearTab: "sum", otYear: null, ledgerEmp: null, yearLoading: false, bonus: null, bonusSlips: false, chk: {} };
 var M = null, DL = null, Y = null, RP = window.KQ_REPORT;
 if (window.claude && typeof window.claude.use === "function") window.claude.use("downloads").then(function(d){ DL = d; }).catch(function(){});
@@ -101,6 +101,7 @@ function recalc(){
   } else {
     M = KQ.calcMonth(Store.db, ui.ym, m); M.closed = false;
   }
+  M.ym = ui.ym;
   M.rowN = (m && m.nippo && m.nippo.rows && m.nippo.rows.length) || 0;
   M.hasNippo = M.rowN > 0;
   M.until = today() < ui.ym + "-" + pad2(KQ.lastDay(ui.ym)) ? today() : ui.ym + "-" + pad2(KQ.lastDay(ui.ym));
@@ -110,6 +111,9 @@ function recalc(){
   M.issues = issues();
   if (ui.sel && !M.people.some(function(p){ return p.emp.id === ui.sel; })) ui.sel = null;
 }
+/* 日報の「未登録の氏名」のうち、社員に入れるはずの人（自社で、給与の対象外にしていない人）。
+   日報の区分が空の人は、職長が手で打った「名簿にない応援」（他社・スポットの人）なので、自社に数えない */
+function isMine(u){ return u.k === "自社" && Store.db.settings.nippoSkip.indexOf(u.n) < 0; }
 /* 要確認の一覧。level：stop＝先に進めない／warn＝確認 */
 function issues(){
   var out = [];
@@ -119,8 +123,12 @@ function issues(){
   var ck = ui.chk[ui.ym];
   if (ck && !ck.err && ck.same === false && ck.affected && ck.affected.length)
     out.push({ level: "stop", text: "取り込んだあとに日報が変わっています（" + ck.affected.slice(0, 4).join("・") + (ck.affected.length > 4 ? " ほか" : "") + "）。取り込み直してください", tab: "time", btn: "開く" });
-  var mine = M.unmatched.filter(function(u){ return !u.k || u.k === "自社"; });
-  if (mine.length) out.push({ level: "warn", text: "日報にあり、社員に未登録：" + mine.map(function(u){ return u.n; }).join("・"), tab: "time", btn: "開く" });
+  var mine = M.unmatched.filter(isMine), RD = roster(), up = mo() && mo().nippo && mo().nippo.upd;
+  if (up) out.push({ level: "warn", text: "日報が直されたので、自動で取り込み直しました。勤怠が変わった人：" + names8(up.names), tab: "time", btn: "開く" });
+  if (RD && RD.add.length && Object.keys(Store.db.employees).length) out.push({ level: "warn", text: "日報の名簿にいて、社員に未登録：" + names8(RD.add.map(function(w){ return w.name; })), tab: "people", btn: "登録する" });
+  if (RD && RD.hidden.length) out.push({ level: "warn", text: "日報の名簿で隠されています（退職の確認）：" + names8(RD.hidden.map(function(e){ return e.name; })), tab: "people", btn: "開く" });
+  if (RD) { var inAdd = {}; RD.add.forEach(function(w){ inAdd[w.name] = 1; }); mine = mine.filter(function(u){ return !inAdd[u.n]; }); }
+  if (mine.length) out.push({ level: "warn", text: "日報にあり、社員に未登録：" + names8(mine.map(function(u){ return u.n; })), tab: "time", btn: "開く" });
   M.people.forEach(function(p){
     if (M.hasNippo && !p.matched && p.emp.payType !== "monthly") out.push({ level: "warn", text: p.emp.name + "さん：この月の日報がありません", tab: "time", sel: p.emp.id, btn: "開く" });
     p.slip.warn.forEach(function(w){ out.push({ level: "warn", text: p.emp.name + "さん：" + w, tab: "pay", sel: p.emp.id, btn: "開く" }); });
@@ -137,7 +145,7 @@ function person(id){ return M.people.filter(function(p){ return p.emp.id === id;
 /* ================= 枠ぐみ ================= */
 function navHtml(){
   var payN = M ? M.issues.filter(function(x){ return x.tab === "pay"; }).length : 0, timeN = M ? M.issues.filter(function(x){ return x.tab === "time" && x.level !== "stop"; }).length : 0;
-  var s1 = !!(M && M.hasNippo), s3 = !!(M && M.closed), s2 = s1 && (s3 || !payN);
+  var s1 = !!(M && M.hasNippo), s3 = !!(M && M.closed), s2 = s1 && (s3 || (!payN && M.people.length > 0));
   var it = function(tab, label, no, done, ct){
     var on = ui.tab === tab;
     return '<a href="#' + tab + '" class="' + (on ? "on" : "") + '"' + (on ? ' aria-current="page"' : "") + '><span class="n' + (no ? (done ? " done" : "") : " none") + '" aria-hidden="true">' + (no ? (done ? "✓" : no) : "") +
@@ -176,7 +184,7 @@ function closedChip(){ return ""; }
 /* ================= ホーム ================= */
 function viewHome(){
   var m = mo(), t = totals(), payN = M.issues.filter(function(x){ return x.tab === "pay"; }).length;
-  var s1 = M.hasNippo, s3 = M.closed, s2 = s1 && (s3 || !payN), now = !s1 ? 1 : (!s3 ? (payN ? 2 : 3) : 0);
+  var s1 = M.hasNippo, s3 = M.closed, none = !M.people.length, s2 = s1 && (s3 || (!payN && !none)), now = !s1 ? 1 : (!s3 ? (payN || none ? 2 : 3) : 0);
   var st = function(n, done, title, text, btn, tab){
     return '<div class="st' + (done ? " done" : "") + (now === n ? " now" : "") + '"><div class="hd"><span class="no">' + (done ? "✓" : n) + '</span><h3>' + title + '</h3><span class="tag">' + (done ? "完了" : (now === n ? "次の作業" : "")) +
       '</span></div><p>' + text + '</p><div><a class="btn' + (now === n ? "" : " o") + '" href="#' + tab + '">' + btn + '</a></div></div>';
@@ -184,7 +192,7 @@ function viewHome(){
   var h = topHtml(KQ.ymLabel(ui.ym) + "分の給与", "", "");
   h += '<div class="flow">' +
     st(1, s1, "勤怠", s1 ? "日報 " + M.rowN + "件を取り込み済み（" + dt(m.nippo.at) + "）" : "日報アプリから、この月の勤務時間を取り込みます。", s1 ? "勤怠を確認" : "日報を取り込む", "time") +
-    st(2, s2, "給与計算", !s1 ? "勤怠を取り込むと、自動で計算します。" : (s3 ? M.people.length + "人分を計算し、締めました。" : (payN ? "要確認が " + payN + "件あります。" : M.people.length + "人分を計算しました。金額を確認して、月を締めます。")), "給与計算を開く", "pay") +
+    st(2, s2, "給与計算", !s1 ? "勤怠を取り込むと、自動で計算します。" : (s3 ? M.people.length + "人分を計算し、締めました。" : (none ? "社員を登録すると、自動で計算します。" : payN ? "要確認が " + payN + "件あります。" : M.people.length + "人分を計算しました。金額を確認して、月を締めます。")), "給与計算を開く", "pay") +
     st(3, s3, "明細・帳票", s3 ? "締め済み（" + dt(m.final.at) + (m.final.by ? "　" + esc(m.final.by) : "") + "）。給与明細を印刷できます。" : "月を締めると、給与明細と帳票の金額が確定します。", "明細・帳票を開く", "slips") + '</div>';
   var nd = njDue();
   if (nd) h += '<div class="warnbox">年次更新：更新が必要な項目が ' + nd + '件あります（料率・税の表など）。<a href="#nenji">年次更新を開く</a></div>';
@@ -232,9 +240,9 @@ function viewTime(){
   var h = topHtml("勤怠" + closedChip(), periodText(), monthBar());
   h += '<div class="card noprint"><div class="row" style="justify-content:space-between"><div><h3>' +
     (M.hasNippo ? "日報 " + M.rowN + "件取り込み済み" : "まだ日報を取り込んでいません") + '</h3><p class="lead">' +
-    (M.hasNippo ? "取り込んだ日：" + dt(m.nippo.at) + "（" + esc(m.nippo.src || "") + "）。日報を修正した時は、取り込み直すと反映されます。" :
+    (M.hasNippo ? "取り込んだ日：" + dt(m.nippo.at) + "（" + esc(m.nippo.src || "") + "）。" + (m.nippo.src === "日報アプリ" ? "日報を修正すると、この画面を開いた時に自動で反映されます。" : "日報を修正した時は、取り込み直すと反映されます。") :
       "日報アプリ（おまかせ班長）から、この月の勤務時間を取り込みます。") +
-    '<br>時間の修正は、日報の管理画面で行ってから、取り込み直します。</p></div><div class="row">' + importBar() + '</div></div>' + chkHtml() + '</div><div class="gap"></div>';
+    '<br>時間の修正は、日報の管理画面で行います。</p></div><div class="row">' + importBar() + '</div></div>' + updHtml() + chkHtml() + '</div><div class="gap"></div>';
   var rows = M.people.map(function(p){
     var a = p.att, k = a.kinds, etc = num(k["早出"]) + num(k["深夜"]) + num(k["突発"]);
     var miss = (p.emp.payType === "monthly" || !M.hasNippo) ? [] : KQ.missingWeekdays(a, ui.ym, M.until);
@@ -248,12 +256,12 @@ function viewTime(){
   h += '<div class="split wide-left"><div><div class="tw"><table class="t"><thead><tr><th>氏名</th><th>出勤(日)</th><th>平日</th><th>残業</th><th>休日</th><th>移動ほか</th><th>休み(日)</th><th class="l"></th></tr></thead><tbody>' +
     (rows || '<tr><td colspan="8" class="l muted">社員がいません</td></tr>') + '</tbody></table></div><details class="help noprint"><summary>この表について</summary><p>単位は時間です。「移動ほか」は、移動・早出・深夜・突発の合計です。氏名を選ぶと、右に日ごとの内容が出ます。区分ごとの時間は「明細・帳票」の「時間の一覧」で確認できます。</p></details>';
   if (M.unmatched.length) {
-    var mine = M.closed ? [] : M.unmatched.filter(function(u){ return !u.k || u.k === "自社"; });
+    var mine = M.closed ? [] : M.unmatched.filter(isMine);
     h += '<div class="gap"></div><div class="card"><div class="row" style="justify-content:space-between"><h3>未登録の氏名（' + M.unmatched.length + '人）</h3>' +
       (mine.length > 1 ? '<button class="btn o s" data-act="addAllFromNippo">自社の ' + mine.length + '人をまとめて社員に追加</button>' : "") +
-      '</div><p class="lead">日報にあって、社員に登録されていない氏名です。協力会社の方であれば、そのままで構いません。</p><div class="gap" style="height:8px"></div><div class="tw"><table class="t"><thead><tr><th>氏名</th><th class="l">区分</th><th>出勤(日)</th><th>時間の合計</th><th></th></tr></thead><tbody>' +
+      '</div><p class="lead">日報にあって、社員に登録されていない氏名です。協力会社や応援の方であれば、そのままで構いません。</p><div class="gap" style="height:8px"></div><div class="tw"><table class="t"><thead><tr><th>氏名</th><th class="l">区分</th><th>出勤(日)</th><th>時間の合計</th><th></th></tr></thead><tbody>' +
       M.unmatched.map(function(u){
-        return '<tr><td class="nm">' + esc(u.n) + '</td><td class="l">' + esc(u.k || "自社") + (u.shozoku ? "・" + esc(u.shozoku) : "") + '</td><td>' + cnt(u.days) + '</td><td>' + hrs(u.total) + '</td><td>' +
+        return '<tr><td class="nm">' + esc(u.n) + '</td><td class="l">' + esc(u.k || "応援（名簿にない人）") + (u.shozoku ? "・" + esc(u.shozoku) : "") + '</td><td>' + cnt(u.days) + '</td><td>' + hrs(u.total) + '</td><td>' +
           (M.closed ? "" : '<button class="btn o s" data-act="addFromNippo" data-name="' + esc(u.n) + '">社員に追加</button>') + '</td></tr>';
       }).join("") + '</tbody></table></div></div>';
   }
@@ -589,10 +597,10 @@ function viewPeople(){
   var h = topHtml("社員", "", '<button class="btn" data-act="newEmp">社員を追加</button>');
   var rows = list.map(function(e){
     return '<tr class="pick' + (ui.emp && ui.emp.id === e.id ? " sel" : "") + '" data-act="pickEmp" data-id="' + esc(e.id) + '" tabindex="0"><td class="nm">' + esc(e.name) + '<small>' + esc(e.no ? "No." + e.no : "") + '</small></td><td class="l">' + (TYPE_LABEL[e.payType] || "") +
-      '</td><td>' + yen(e.base) + '</td><td>' + (e.dep == null || e.dep === "" ? '<span class="chip warn">未入力</span>' : e.dep + "人") + '</td><td class="l">' + (e.active === false ? '<span class="chip mute">退職者</span>' : "") + '</td></tr>';
+      '</td><td>' + (num(e.base) ? yen(e.base) : '<span class="chip warn">未入力</span>') + '</td><td>' + (e.dep == null || e.dep === "" ? '<span class="chip warn">未入力</span>' : e.dep + "人") + '</td><td class="l">' + (e.active === false ? '<span class="chip mute">退職者</span>' : "") + '</td></tr>';
   }).join("");
-  h += '<div class="split"><div><div class="tw"><table class="t"><thead><tr><th>氏名</th><th class="l">給与形態</th><th>金額</th><th>扶養</th><th class="l"></th></tr></thead><tbody>' +
-    (rows || '<tr><td colspan="5" class="l muted">社員が登録されていません。「社員を追加」を押してください。</td></tr>') + '</tbody></table></div></div><div class="pane">' + empPane(S) + '</div></div>';
+  h += rosterHtml() + '<div class="split"><div><div class="tw"><table class="t"><thead><tr><th>氏名</th><th class="l">給与形態</th><th>金額</th><th>扶養</th><th class="l"></th></tr></thead><tbody>' +
+    (rows || '<tr><td colspan="5" class="l muted">社員が登録されていません。' + (nippoLinked() ? "上の「名簿から社員に入れる」" : "「社員を追加」") + 'を押してください。</td></tr>') + '</tbody></table></div></div><div class="pane">' + empPane(S) + '</div></div>';
   return h;
 }
 function empPane(S){
@@ -825,8 +833,9 @@ function go(tab, sel){
   if (location.hash !== "#" + tab) location.hash = tab; else { ui.tab = tab; render(); }
 }
 function setMonth(ym){
+  var back = M && M.ym;
   ui.ym = ym; ui.sel = null; ui.edit = null;
-  loadCur(ym).then(refresh).catch(function(){ toast("その月を読み込めませんでした"); });
+  loadCur(ym).then(refresh).catch(function(){ if (back && ui.ym === ym) ui.ym = back; toast("その月を読み込めませんでした"); });
 }
 function saveSettings(what){
   Store.set(["settings"], Store.db.settings);
@@ -851,6 +860,99 @@ function applyRows(rows, src){
   toast("日報 " + rows.length + "件を取り込みました");
 }
 
+/* 自動の取り込み（押さなくても、日報アプリの時間が入る）。
+   ・まだ入っていない月：今月と先月だけ、画面を開いた時に入れる（前の月を見ただけで、記録が増えないように）
+   ・入っている月：日報が直されていたら、入れ直す。締めた月は、さわらない
+   月が終わったあとに取り込んだ分が、そのあとで変わった時は、だれが変わったかを upd に残し、「確認しました」を押すまで出しておく
+   （月のとちゅうに取り込んだ分がふえるのは、ふつうのことなので、知らせない） */
+function putRows(ym, rows, names){
+  var old = Store.db.months[ym] && Store.db.months[ym].nippo, rec = { rows: rows, at: Date.now(), src: "日報アプリ" };
+  var last = ym + "-" + pad2(KQ.lastDay(ym)), od = old && old.at ? new Date(old.at) : null;
+  var ended = !!od && od.getFullYear() + "-" + pad2(od.getMonth() + 1) + "-" + pad2(od.getDate()) > last, list = (old && old.upd && old.upd.names || []).slice();
+  if (ended) (names || []).forEach(function(n){ if (list.indexOf(n) < 0) list.push(n); });
+  if (list.length) rec.upd = { at: names && names.length ? Date.now() : old.upd.at, names: list };
+  ensureMonth();
+  Store.set(["months", ym, "nippo"], rec);
+  if (!old) Store.log(KQ.ymLabel(ym) + "の日報を、自動で取り込んだ（" + rows.length + "件）");
+  else if (ended && names && names.length) Store.log(KQ.ymLabel(ym) + "の日報が直されていたので、自動で取り込み直した（" + names.join("・") + "）");
+  ui.chk[ym] = { at: Date.now(), same: true, add: 0, del: 0, names: [], affected: [] };
+}
+/* 入力している最中は、画面を作り直さない（打ちかけの字が消えるため）。終わるのを待ってから fn を動かす */
+function whenIdle(fn){
+  var ae = document.activeElement;
+  if (overlay.innerHTML || (ae && root.contains(ae) && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName) && ae.type !== "checkbox")) { setTimeout(function(){ whenIdle(fn); }, 1500); return; }
+  fn();
+}
+/* 自動で入れる。書く前に、その月をサーバーから読み直して、締めていないこと・ちがいがあることを、もう一度たしかめる */
+function autoPut(ym, rows){
+  return new Promise(function(res){ whenIdle(res); }).then(function(){ return Store.db && ui.ym === ym ? Store.reloadMonth(ym) : null; }).then(function(){
+    if (!Store.db || ui.ym !== ym) return;
+    recalc();
+    if (M.closed) { delete ui.chk[ym]; refresh(); return; }
+    var had = M.hasNippo, d = had ? KQ.nippoDiff(mo().nippo.rows, rows, Store.db.settings, empNames()) : { same: false, affected: [] };
+    if (had && mo().nippo.src !== "日報アプリ") { d.at = Date.now(); ui.chk[ym] = d; }
+    else if (d.same) ui.chk[ym] = Object.assign(d, { at: Date.now() });
+    else putRows(ym, rows, d.affected);
+    refresh();
+    if (!had) toast(KQ.ymLabel(ym) + "の日報 " + rows.length + "件を、自動で取り込みました");
+  });
+}
+function nippoLinked(){ return !IN_ARTIFACT && !!CFG.nippoDbUrl && !!Store.db && !(Store.db.meta && Store.db.meta.demo); }
+function autoFetch(){
+  var ym = ui.ym, now = today().slice(0, 7), c = ui.auto[ym];
+  if (!nippoLinked() || !M || M.ym !== ym || M.closed || M.hasNippo || (ym !== now && ym !== KQ.ymAdd(now, -1))) return;
+  if (c && (c.busy || Date.now() - c.at < CHK_EVERY)) return;
+  ui.auto[ym] = { busy: true, at: Date.now() };
+  Store.fetchNippo(ym).then(function(v){
+    var rows = KQ.monthRows(v, ym);
+    ui.auto[ym] = { at: Date.now(), none: !rows.length };
+    if (rows.length) return autoPut(ym, rows);
+    whenIdle(function(){ if (Store.db && ui.ym === ym) render(); });
+  }).catch(function(e){ ui.auto[ym] = { at: Date.now(), err: Store.nippoErrText(e) }; whenIdle(function(){ if (Store.db && ui.ym === ym) render(); }); });
+}
+
+/* ---------- 日報の名簿（社員のもと）---------- */
+function names8(a){ return a.slice(0, 8).join("・") + (a.length > 8 ? " ほか" + (a.length - 8) + "人" : ""); }
+/* 日報の名簿と社員のちがい。まだ読んでいない時は null */
+function roster(){ return ui.roster && ui.roster.list && nippoLinked() ? KQ.rosterDiff(ui.roster.list, Store.db.employees, Store.db.settings.nippoSkip) : null; }
+function loadRoster(force){
+  var R = ui.roster;
+  if (!nippoLinked() || (R && R.busy) || (!force && R && Date.now() - R.at < CHK_EVERY)) return;
+  ui.roster = { busy: true, at: Date.now(), list: R && R.list };
+  Store.fetchWorkers().then(function(l){ ui.roster = { at: Date.now(), list: l }; })
+    .catch(function(e){ ui.roster = { at: Date.now(), list: R && R.list, err: Store.nippoErrText(e) }; })
+    .then(function(){ whenIdle(function(){ if (Store.db && (ui.tab === "people" || ui.tab === "home")) { M.issues = issues(); render(); } }); });
+}
+function rosterHtml(){
+  if (!nippoLinked()) return "";
+  var R = ui.roster, D = roster(), wrap = function(x){ return '<div class="card noprint roster">' + x + '</div><div class="gap"></div>'; };
+  if (!D) return wrap(R && R.err ? '<div class="row" style="justify-content:space-between"><span class="muted">' + esc(R.err) + '</span><button class="btn o s" data-act="rosterLoad">もう一度読む</button></div>' : '<span class="muted">日報アプリの名簿を読んでいます…</span>');
+  if (ui.pick) return wrap(pickHtml(D));
+  var h = '<div class="row" style="justify-content:space-between"><div><h3>日報アプリの名簿</h3><p class="lead">' +
+    (D.add.length ? "自社の " + D.self + "人のうち、<b>" + D.add.length + "人</b>が、まだ社員に入っていません" + (D["in"] ? "：" + esc(names8(D.add.map(function(w){ return w.name; }))) : "") + "。"
+      : (D.hidden.length || D.missing.length ? "" : '<span class="chip ok">名簿と一致</span> ') + '自社の ' + D.self + "人" + (D.skipped.length ? "（うち対象外 " + D.skipped.length + "人）" : "") + "。新しい人が日報に入ると、ここに出ます。") +
+    '</p></div><div class="row">' + (D.add.length ? '<button class="btn" data-act="pickOpen">名簿から社員に入れる</button>' : "") +
+    (!D.add.length && D.skipped.length ? '<button class="btn o s" data-act="pickOpen">対象外の人を見る</button>' : "") + '</div></div>';
+  if (D.hidden.length) h += '<div class="warnbox">日報の名簿で「隠す」になっています。退職した人は、退職日を入れてください。' + D.hidden.map(function(e){ return '<button class="btn o s" data-act="pickEmp" data-id="' + esc(e.id) + '">' + esc(e.name) + '</button>'; }).join("") + '</div>';
+  if (D.missing.length) h += '<div class="warnbox">日報の名簿に、同じ氏名がありません。「日報アプリ上の氏名」が1字でも違うと、時間が入りません。' + D.missing.slice(0, 12).map(function(e){ return '<button class="btn o s" data-act="pickEmp" data-id="' + esc(e.id) + '">' + esc(e.name) + '</button>'; }).join("") + (D.missing.length > 12 ? " ほか" + (D.missing.length - 12) + "人" : "") + '</div>';
+  return wrap(h);
+}
+/* チェックを1つ変えた時。押した場所を見失わないように、同じ人のチェックに戻す */
+function renderPick(name){
+  render();
+  Array.prototype.some.call(root.querySelectorAll("[data-pick]"), function(x){ if (x.dataset.pick === name) { x.focus({ preventScroll: true }); return true; } });
+}
+/* 選ぶ画面のチェック。さわっていない人は、未登録ならあり、対象外ならなし */
+function picked(D){ var o = {}; D.add.forEach(function(w){ o[w.name] = ui.pick[w.name] !== false; }); D.skipped.forEach(function(w){ o[w.name] = ui.pick[w.name] === true; }); return o; }
+function pickHtml(D){
+  var all = D.add.concat(D.skipped), pk = picked(D), n = all.filter(function(w){ return pk[w.name]; }).length;
+  return '<h3>給与を計算する人を選ぶ</h3><p class="lead">日報の名簿の、自社の人です。給与を計算しない人は、チェックを外してください。外した人は「対象外」として覚えます（あとで戻せます）。</p>' +
+    '<div class="row" style="margin:8px 0"><button class="btn o s" data-act="pickAll" data-v="1">全員にチェック</button><button class="btn o s" data-act="pickAll" data-v="0">全員はずす</button></div>' +
+    '<div class="pickgrid">' + all.map(function(w){
+      return '<label><input type="checkbox" data-pick="' + esc(w.name) + '"' + (pk[w.name] ? " checked" : "") + '><span>' + esc(w.name) + (w.joch ? '<small>' + esc(w.joch) + '</small>' : "") + '</span></label>';
+    }).join("") + '</div><div class="row"><button class="btn" data-act="pickSave">' + (n ? n + "人を社員に入れる" : "全員を対象外にする") + '</button><button class="btn o" data-act="pickClose">やめる</button></div>';
+}
+
 /* ---------- 日報アプリとの照合（取り込んだ写しが、今の日報と同じか）---------- */
 var CHK_EVERY = 15 * 60 * 1000;
 function canCheck(){
@@ -861,13 +963,14 @@ function empNames(){
   return M.people.map(function(p){ return p.emp.nippoName || p.emp.name; });
 }
 /* 今の日報を読んで、写しとくらべる。結果は ui.chk[月] に置く（保存はしない）。読めなかった時は err が入る */
-function checkNippo(){
-  var ym = ui.ym, m = mo();
+function checkNippo(auto){
+  var ym = ui.ym, m = mo(), fresh = null;
   if (!canCheck()) return Promise.resolve(null);
   var old = (m.nippo && m.nippo.rows) || [];
   ui.chk[ym] = Object.assign({}, ui.chk[ym], { busy: true });
   return Store.fetchNippo(ym).then(function(rows){
-    var d = KQ.nippoDiff(old, KQ.monthRows(rows, ym), Store.db.settings, ui.ym === ym ? empNames() : []);
+    fresh = KQ.monthRows(rows, ym);
+    var d = KQ.nippoDiff(old, fresh, Store.db.settings, ui.ym === ym ? empNames() : []);
     d.at = Date.now();
     ui.chk[ym] = d;
     return d;
@@ -875,19 +978,37 @@ function checkNippo(){
     ui.chk[ym] = { at: Date.now(), err: Store.nippoErrText(e) };
     return ui.chk[ym];
   }).then(function(d){
-    if (ui.ym === ym && Store.db) { M.issues = issues(); render(); }
+    if (ui.ym !== ym || !Store.db) return d;
+    /* 画面を開いた時の照合で、日報が直されていたら、そのまま入れ直す（ファイルから入れた月と、締めた月は、知らせるだけ） */
+    if (auto && !d.err && !d.same && fresh.length && !M.closed && m.nippo.src === "日報アプリ") {
+      autoPut(ym, fresh).catch(function(){ if (Store.db && ui.ym === ym) { M.issues = issues(); render(); } });
+      return d;
+    }
+    M.issues = issues(); render();
     return d;
   });
 }
 /* 画面を出した時に、前の照合から時間がたっていたら、もう一度たしかめる */
 function maybeCheck(){
-  if (["home", "time", "pay"].indexOf(ui.tab) < 0 || !canCheck()) return;
+  if (["home", "people"].indexOf(ui.tab) >= 0) loadRoster();
+  if (["home", "time", "pay"].indexOf(ui.tab) < 0) return;
+  autoFetch();
+  if (!canCheck()) return;
   var c = ui.chk[ui.ym];
   if (c && (c.busy || Date.now() - c.at < CHK_EVERY)) return;
-  checkNippo();
+  checkNippo(true);
+}
+function updHtml(){
+  var m = mo(), u = m && m.nippo && m.nippo.upd;
+  if (!u || M.closed) return "";
+  return '<div class="warnbox">日報が直されたので、自動で取り込み直しました（' + dt(u.at) + '）。勤怠が変わった人：' + esc(u.names.join("・")) + ' <button class="btn s" data-act="ackUpd">確認しました</button></div>';
 }
 function chkHtml(){
-  if (!canCheck()) return "";
+  if (!canCheck()) {
+    var au = ui.auto[ui.ym];
+    if (!au || M.hasNippo || M.closed || !nippoLinked()) return "";
+    return '<div class="chkline"><span class="muted">' + (au.busy ? "日報アプリから読んでいます…" : (au.err ? esc(au.err) : (au.none ? "日報アプリに、この月の日報はまだありません。" : ""))) + '</span></div>';
+  }
   var c = ui.chk[ui.ym], btn = '<button class="btn o s" data-act="chkNippo">日報アプリと照合</button>';
   if (!c || (c.busy && !c.at)) return '<div class="chkline"><span class="muted">' + (c ? "日報アプリと照合しています…" : "日報アプリとの照合は、まだです。") + '</span>' + (c ? "" : btn) + '</div>';
   if (c.err) return '<div class="chkline"><span class="muted">' + esc(c.err) + '</span>' + btn + '</div>';
@@ -914,7 +1035,7 @@ var act = {
   setupTab: function(d){ ui.setupTab = d.k; render(); },
   print: function(){ doPrint(); },
   lockNow: function(){
-    var go2 = function(){ ui.empDirty = false; ui.lawDirty = false; ui.emp = null; ui.law = null; M = null; Y = null; NX = null; TX = null; Store.lockNow(); gate(false).catch(function(){ toast("つながりませんでした。インターネットを確かめてください。"); }); };
+    var go2 = function(){ ui.empDirty = false; ui.lawDirty = false; ui.emp = null; ui.law = null; ui.pick = null; M = null; Y = null; NX = null; TX = null; Store.lockNow(); gate(false).catch(function(){ toast("つながりませんでした。インターネットを確かめてください。"); }); };
     if (ui.empDirty || ui.lawDirty) ask("保存していない変更があります", "変更を破棄して、画面をロックしますか？", "破棄する", true).then(function(ok){ if (ok) go2(); }); else go2();
   },
   changePin: function(){ viewSetPin(true); },
@@ -925,12 +1046,36 @@ var act = {
     Store.fetchNippo(ui.ym).then(function(rows){ applyRows(rows, "日報アプリ"); })
       .catch(function(e){ toast(Store.nippoErrText(e)); });
   },
+  ackUpd: function(){ var m = mo(); if (!m || !m.nippo) return; delete m.nippo.upd; Store.set(["months", ui.ym, "nippo", "upd"], null); refresh(); },
+  rosterLoad: function(){ loadRoster(true); render(); },
+  pickOpen: function(){ var D = roster(); if (!D) return; ui.pick = {}; render(); },
+  pickClose: function(){ ui.pick = null; render(); },
+  pickAll: function(d){ var D = roster(); D.add.concat(D.skipped).forEach(function(w){ ui.pick[w.name] = d.v === "1"; }); render(); },
+  pickSave: function(){
+    var D0 = roster(); if (!D0 || !ui.pick || ui.pickBusy) return;
+    var pick = picked(D0); ui.pickBusy = true;
+    /* 書く前に、社員をサーバーから読み直す（別のパソコンで、もう入れて金額まで入力した人を、空で上書きしないため） */
+    Store.reloadEmployees().then(function(){
+      var D = roster(), all = D.add.concat(D.skipped), n = 0, skip = [];
+      all.forEach(function(w, i){
+        if (!pick[w.name]) { if (w.name in pick) skip.push(w.name); return; }
+        /* id は日報の名簿の番号から作る（2台のパソコンで同時に押しても、同じ人が2人にならない） */
+        var id = "n_" + String(w.key).replace(/[^\w-]/g, "_"); if (Store.db.employees[id]) id = "e" + (Date.now() + i).toString(36);
+        var e = KQ.newEmployee(id); e.name = w.name; e.nippoName = w.name; e.dept = w.joch || "";
+        Store.set(["employees", id], e); n++;
+      });
+      Store.set(["settings", "nippoSkip"], skip);
+      Store.log("日報の名簿から、社員を " + n + "人入れた（対象外 " + skip.length + "人）");
+      ui.pick = null; refresh();
+      toast(n ? n + "人を社員に入れました。氏名を選んで、給与の形と金額を入れてください" : "対象外にしました");
+    }).catch(function(){ toast("社員を読み込めませんでした。インターネットを確かめて、もう一度押してください"); }).then(function(){ ui.pickBusy = false; });
+  },
   chkNippo: function(){
     ui.chk[ui.ym] = { busy: true }; render();
     checkNippo().then(function(c){ if (c && !c.err) toast(c.same ? "日報アプリと一致しています" : "日報が変わっています。内容を確かめてください"); });
   },
   addAllFromNippo: function(){
-    var list = M.unmatched.filter(function(u){ return !u.k || u.k === "自社"; }).map(function(u){ return u.n; });
+    var list = M.unmatched.filter(isMine).map(function(u){ return u.n; });
     if (!list.length) return;
     ask("自社の " + list.length + "人を、社員に追加しますか？", list.slice(0, 30).join("・") + (list.length > 30 ? " ほか" : "") +
       "\n\n名前だけを、日報と同じ字で登録します。給与の形・金額・保険などは、あとで「社員」の画面で1人ずつ入れます。", "追加する").then(function(ok){
@@ -1123,6 +1268,7 @@ root.addEventListener("keydown", function(ev){
 });
 root.addEventListener("change", function(ev){
   var t = ev.target, d = t.dataset;
+  if (d.pick != null && ui.pick) { ui.pick[d.pick] = t.checked; renderPick(d.pick); return; }
   if (t.id === "nippoFile" && t.files[0]) { readJsonFile(t.files[0], function(o){ applyRows(Store.rowsFromJson(o, ui.ym), "ファイル"); }); return; }
   if (t.id === "restoreFile" && t.files[0]) {
     readJsonFile(t.files[0], function(o){
@@ -1991,6 +2137,7 @@ function defaultYm(){
   return KQ.ymAdd(today().slice(0, 7), -1);   /* 通常は、先月の分を計算する */
 }
 function boot(){
+  ui.auto = {}; ui.pick = null;
   ui.ym = defaultYm(); ui.sel = null; ui.emp = null; ui.edit = null; ui.checked = null;
   var t = location.hash.replace("#", "");
   ui.tab = TABS.indexOf(t) >= 0 ? t : "home";

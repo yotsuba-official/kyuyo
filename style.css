@@ -111,6 +111,9 @@ label.btn{cursor:pointer}
 .chip.stop{background:var(--shu);color:#fff}
 .chip.mute{background:var(--wash);color:var(--ink2);border-color:var(--rule)}
 .gap{height:16px}
+.pickgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:2px 12px;margin:0 0 14px;padding:10px 12px;border:1px solid var(--rule)}
+.pickgrid label{display:flex;align-items:center;gap:8px;min-height:32px;font-size:14px;cursor:pointer}
+.pickgrid small{margin-left:6px;font-size:11px;color:var(--ink2)}
 .empty{background:var(--paper);border:1px dashed var(--rule2);padding:34px 20px;text-align:center;color:var(--ink2);font-size:13.5px}
 .muted{color:var(--ink2)} .faint{color:var(--ink3)} .num{text-align:right;white-space:nowrap}
 .minus{color:var(--shu)}
