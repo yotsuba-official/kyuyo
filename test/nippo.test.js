@@ -69,7 +69,7 @@ eq("氏名をフルネームに直しても「日報での名前」で結びつ�
 var E2 = { a: { id: "a", name: "鈴木", nippoName: "鈴木", payType: "daily", active: true }, b: { id: "b", name: "名簿にない人", payType: "daily", active: true }, c: { id: "c", name: "事務の人", payType: "monthly", active: true },
   d: { id: "d", name: "やめた人", payType: "daily", active: false }, e: { id: "e", name: "鈴木2", nippoName: "鈴木2", payType: "daily", active: true, leave: "2026-11-30" } };
 var R2 = KQ.rosterDiff(W, E2, []);
-eq("日報で隠された人・名簿に同じ名前がない人を知らせる。月給の人・退職した人は、知らせない", [nm(R2.hidden), nm(R2.missing)], [["鈴木"], ["名簿にない人"]]);
+eq("日報で隠された人・名簿に同じ名前がない人を知らせる。退職した人は、知らせない", [nm(R2.hidden), nm(R2.missing)], [["鈴木"], ["名簿にない人", "事務の人"]]);
 eq("名簿が空・読めない時も、落ちない", [KQ.rosterDiff(null, null, null).self, KQ.rosterDiff([null, {}], {}, []).self], [0, 0]);
 
 console.log("\n結果：○ " + ok + "　× " + ng);

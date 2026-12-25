@@ -8,7 +8,7 @@ function t(name, fn){
   catch (e) { fail++; console.log("  × " + name + "\n      " + String(e.message).split("\n").join("\n      ")); }
 }
 const S = KQ.defaultSettings();
-const emp = (o) => Object.assign(KQ.newEmployee("x"), { name: "テスト", nippoName: "テスト", birth: "1990-06-15", base: 12000, dep: 1,
+const emp = (o) => Object.assign(KQ.newEmployee("x"), { name: "テスト", nippoName: "テスト", birth: "1990-06-15", payType: "daily", base: 12000, dep: 1,
   shaho: { on: true, kenpoStd: 300000, koseiStd: 300000 } }, o || {});
 
 console.log("■ 賞与");

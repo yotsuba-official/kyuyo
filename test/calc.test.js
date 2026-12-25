@@ -73,7 +73,7 @@ t("表のない年は、最も近い前の年の表を使い、そのことが�
 });
 
 console.log("■ 社会保険・雇用保険");
-const empBase = (o) => Object.assign(KQ.newEmployee("x"), { name: "テスト", nippoName: "テスト", birth: "1990-06-15", base: 12000, dep: 0,
+const empBase = (o) => Object.assign(KQ.newEmployee("x"), { payType: "daily", name: "テスト", nippoName: "テスト", birth: "1990-06-15", base: 12000, dep: 0,
   shaho: { on: true, kenpoStd: 300000, koseiStd: 300000 } }, o || {});
 t("標準報酬30万円・39歳以下（愛媛 9.98％）：健保 14,970／厚年 27,450／支援金 345／介護 0", () => {
   const r = KQ.shaho(empBase(), "2027-01", S);
