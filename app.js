@@ -8,7 +8,7 @@ var KQ = window.KQ, Store = window.KQ_STORE, CFG = window.KQ_CONFIG || {};
 var IN_ARTIFACT = !!window.claude || /claude|anthropic/i.test(location.hostname);
 var root = document.getElementById("app"), overlay = document.getElementById("overlay");
 var TABS = ["home", "time", "pay", "slips", "bonus", "year", "nencho", "todoke", "people", "nenji", "setup"];
-var ui = { tab: "home", auto: {}, roster: null, pick: null, ym: null, sel: null, edit: null, slipTab: "slip", setupTab: "rule", emp: null, checked: null, loginErr: "",
+var ui = { tab: "home", auto: {}, roster: null, pick: null, plan: null, ym: null, sel: null, edit: null, slipTab: "slip", setupTab: "rule", emp: null, checked: null,
   year: null, yearTab: "sum", otYear: null, ledgerEmp: null, yearLoading: false, bonus: null, bonusSlips: false, chk: {} };
 var M = null, DL = null, Y = null, RP = window.KQ_REPORT;
 if (window.claude && typeof window.claude.use === "function") window.claude.use("downloads").then(function(d){ DL = d; }).catch(function(){});
@@ -129,8 +129,13 @@ function issues(){
   if (RD && RD.hidden.length) out.push({ level: "warn", text: "日報の名簿で隠されています（退職の確認）：" + names8(RD.hidden.map(function(e){ return e.name; })), tab: "people", btn: "開く" });
   if (RD) { var inAdd = {}; RD.add.forEach(function(w){ inAdd[w.name] = 1; }); mine = mine.filter(function(u){ return !inAdd[u.n]; }); }
   if (mine.length) out.push({ level: "warn", text: "日報にあり、社員に未登録：" + names8(mine.map(function(u){ return u.n; })), tab: "time", btn: "開く" });
+  if (M.hasNippo) {
+    var sh = M.people.filter(function(p){ return p.att.short && p.att.short.length; }), lw = M.people.filter(function(p){ return p.slip.low && p.slip.low.length; });
+    if (sh.length) out.push({ level: "warn", text: "平日の時間が短いのに、遅刻・早退・休みの印がない日があります（給与から引くか確認）：" + names8(sh.map(function(p){ return p.emp.name + " " + p.att.short.map(function(x){ return Number(x.d.slice(8)) + "日"; }).join("・"); })), tab: "time", sel: sh[0].emp.id, btn: "開く" });
+    if (lw.length) out.push({ level: "warn", text: "残業などの一律の金額が、法律のめやすを下回る可能性があります（社労士さんに確認）：" + names8(lw.map(function(p){ return p.emp.name; })), tab: "pay", sel: lw[0].emp.id, btn: "開く" });
+  }
   M.people.forEach(function(p){
-    if (M.hasNippo && !p.matched && p.emp.payType !== "monthly") out.push({ level: "warn", text: p.emp.name + "さん：この月の日報がありません", tab: "time", sel: p.emp.id, btn: "開く" });
+    if (M.hasNippo && !p.matched) out.push({ level: "warn", text: p.emp.name + "さん：この月の日報がありません", tab: "time", sel: p.emp.id, btn: "開く" });
     p.slip.warn.forEach(function(w){ out.push({ level: "warn", text: p.emp.name + "さん：" + w, tab: "pay", sel: p.emp.id, btn: "開く" }); });
   });
   return out;
@@ -158,7 +163,7 @@ function navHtml(){
     '<div class="grp">年間</div>' + it("bonus", "賞与") + it("year", "年間集計") + it("nencho", "年末調整") + it("todoke", "届出") +
     '<div class="grp">台帳</div>' + it("people", "社員") + it("nenji", "年次更新", 0, false, Store.db ? njDue() : 0) + it("setup", "設定") +
     '<details class="keys"><summary>キー操作</summary><dl><dt>/</dt><dd>氏名で絞り込み</dd><dt>↑ ↓</dt><dd>一覧の行を移動</dd><dt>[ ]</dt><dd>前の月・次の月</dd><dt>Esc</dt><dd>詳細を閉じる</dd></dl></details>' +
-    '<div class="foot">' + (Store.mode === "firebase" ? esc(Store.who()) + '<br><button class="btn o s" data-act="lockNow" style="margin-top:6px">画面をロック</button> <button class="btn o s" data-act="signOut" style="margin-top:6px">ログアウト</button>' :
+    '<div class="foot">' + (Store.mode === "firebase" ? esc(Store.who()) + '<br><button class="btn o s" data-act="lockNow" style="margin-top:6px">画面をロック</button>' :
       (demo ? "サンプルデータで表示中" : "試用モード") + "<br>" + (Store.canSave ? "このPCに保存" : "保存されません")) + '</div></nav>';
 }
 function md(ds){ var p = String(ds).split("-"); return Number(p[1]) + "月" + Number(p[2]) + "日（" + KQ.WD[new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2])).getDay()] + "）"; }
@@ -190,7 +195,7 @@ function viewHome(){
       '</span></div><p>' + text + '</p><div><a class="btn' + (now === n ? "" : " o") + '" href="#' + tab + '">' + btn + '</a></div></div>';
   };
   var h = topHtml(KQ.ymLabel(ui.ym) + "分の給与", "", "");
-  h += '<div class="flow">' +
+  h += gateHtml() + '<div class="flow">' +
     st(1, s1, "勤怠", s1 ? "日報 " + M.rowN + "件を取り込み済み（" + dt(m.nippo.at) + "）" : "日報アプリから、この月の勤務時間を取り込みます。", s1 ? "勤怠を確認" : "日報を取り込む", "time") +
     st(2, s2, "給与計算", !s1 ? "勤怠を取り込むと、自動で計算します。" : (s3 ? M.people.length + "人分を計算し、締めました。" : (none ? "社員を登録すると、自動で計算します。" : payN ? "要確認が " + payN + "件あります。" : M.people.length + "人分を計算しました。金額を確認して、月を締めます。")), "給与計算を開く", "pay") +
     st(3, s3, "明細・帳票", s3 ? "締め済み（" + dt(m.final.at) + (m.final.by ? "　" + esc(m.final.by) : "") + "）。給与明細を印刷できます。" : "月を締めると、給与明細と帳票の金額が確定します。", "明細・帳票を開く", "slips") + '</div>';
@@ -245,10 +250,11 @@ function viewTime(){
     '<br>時間の修正は、日報の管理画面で行います。</p></div><div class="row">' + importBar() + '</div></div>' + updHtml() + chkHtml() + '</div><div class="gap"></div>';
   var rows = M.people.map(function(p){
     var a = p.att, k = a.kinds, etc = num(k["早出"]) + num(k["深夜"]) + num(k["突発"]);
-    var miss = (p.emp.payType === "monthly" || !M.hasNippo) ? [] : KQ.missingWeekdays(a, ui.ym, M.until);
+    var miss = !M.hasNippo ? [] : KQ.missingWeekdays(a, ui.ym, M.until);
     var chips = "";
     if (M.hasNippo && !p.matched) chips += '<span class="chip warn">日報なし</span> ';
     else if (miss.length) chips += '<span class="chip mute">日報のない平日 ' + miss.length + '日</span> ';
+    if (a.short && a.short.length) chips += '<span class="chip mute">短い平日 ' + a.short.length + '日</span> ';
     if (num(S.rules.otAlert) > 0 && a.otAll > num(S.rules.otAlert)) chips += '<span class="chip warn">残業 ' + S.rules.otAlert + '時間超</span>';
     return '<tr class="pick' + (ui.sel === p.emp.id ? " sel" : "") + '" data-act="sel" data-id="' + esc(p.emp.id) + '" tabindex="0"><td class="nm">' + esc(p.emp.name) + '</td><td>' + cnt(a.days) +
       '</td><td>' + hrs(a.wdNet) + '</td><td>' + hrs(a.ot) + '</td><td>' + hrs(a.hdNet) + '</td><td>' + hrs(a.ido + etc) + '</td><td>' + cnt(a.offDays) + '</td><td class="l">' + chips + '</td></tr>';
@@ -279,7 +285,8 @@ function timePane(){
     kv("遅刻・早退", hrs(a.late + a.early)) + kv("職長手当", cu(a.allow, "人")) + kv("監督／指揮者", cnt(a.kanN) + "／" + cnt(a.shikiN)) + kv("出張／夜勤", cnt(a.tripD) + "／" + cnt(a.nightD)) +
     kv("日祝出勤", cu(a.redD, "回")) + kv("人工（÷" + std + "）", (Math.round((a.wdNet + a.hdNet) / std * 100) / 100).toFixed(2)) +
     kv("有給", cu(a.paidDays, "日")) + kv("欠勤", cu(a.absentDays, "日")) + '</div>';
-  var miss = (p.emp.payType === "monthly" || !M.hasNippo) ? [] : KQ.missingWeekdays(a, ui.ym, M.until);
+  var miss = !M.hasNippo ? [] : KQ.missingWeekdays(a, ui.ym, M.until);
+  if (a.short && a.short.length) h += '<div class="warnbox">時間が短い平日（遅刻・早退・休みの印なし）：' + a.short.map(function(x){ return Number(x.d.slice(8)) + "日 " + hrs(x.h) + "時間"; }).join("・") + '。給与から引く時は、日報の管理画面で遅刻・早退を入れてください。</div>';
   if (miss.length) h += '<div class="warnbox">日報のない平日：' + miss.map(function(d){ return Number(d.slice(8)) + "日"; }).join("・") + '</div>';
   var all = a.rows.concat(a.offRows).sort(function(x, y){ return String(x.d).localeCompare(String(y.d)); });
   if (!all.length) return h + '<div class="hint">この月の日報は、ありません。</div>';
@@ -624,7 +631,7 @@ function empPane(S){
     f("所属", "dept", "text", "工事・工場・事務所など。出勤簿と賃金台帳に出ます。") + f("入社日", "join", "date", "月の途中で入った月から、社会保険料がかかります。") + f("退職日", "leave", "date", "次の月から、計算に出なくなります。月末より前に退職した月は、社会保険料を引きません。") + chk("在籍中", "active") + '</div>';
   h += '<div class="sec">名簿・源泉徴収票の記載事項</div><div class="form">' + f("住所", "addr", "text", "源泉徴収票と労働者名簿に出ます。") + f("業務内容", "job", "text", "溶接・配管・事務など。") +
     f("経歴", "career", "text", "労働者名簿の「履歴」です。") + f("退職理由", "leaveWhy", "text", "退職者だけ。") + '</div>';
-  h += '<div class="sec">給与</div><div class="form">' + sel("給与形態", "payType", [["daily", "日給（日給 × 働いた分）"], ["monthly", "月給（毎月同じ。休んだ分を引く）"], ["hourly", "時給"]]) +
+  h += '<div class="sec">給与</div><div class="form">' + sel("給与形態", "payType", [["daily", "日給（日給 × 働いた分）"], ["monthly", "月給・日給月給（毎月同じ。欠勤・遅刻の分を引く）"], ["hourly", "時給"]]) +
     f(baseLabel, "base", "number") + f("時間単価を指定（円）", "unitOverride", "number", "通常は空欄です。空欄なら自動で計算します。") + '</div>';
   var fixed = S.payItems.filter(function(i){ return i.on !== false && i.type === "fixed"; });
   if (fixed.length) h += '<div class="sec">毎月固定の手当・控除</div><div class="form">' + fixed.map(function(i){ return f(esc(i.name) + (i.side === "ded" ? "（引く）" : "") + "（円）", "fixed." + i.id, "number"); }).join("") + '</div>';
@@ -646,12 +653,20 @@ function empPane(S){
 }
 
 /* ================= 設定 ================= */
-var ITEM_TYPE = { base: "基本給（自動）", paidleave: "有給（自動）", time: "時間 × 1時間の金額 × 倍率", count: "回数 × 1回の金額", fixed: "毎月決まった金額（人ごと）",
+var ITEM_TYPE = { base: "基本給（自動）", paidleave: "有給（自動）", time: "時間 × 金額", count: "回数 × 1回の金額", fixed: "毎月決まった金額（人ごと）",
   manual: "その月だけ手で入れる", absence: "月給の人の欠勤（自動）", lateearly: "月給の人の遅刻・早退（自動）" };
 function setInput(path, type, extra){
   var v = getPath(Store.db.settings, path);
   if (type === "checkbox") return '<input type="checkbox" data-set="' + path + '"' + (v ? " checked" : "") + (extra || "") + '>';
   return '<input type="' + (type || "text") + '" value="' + esc(v == null ? "" : v) + '" data-set="' + path + '"' + (type === "number" ? ' data-t="num" step="any"' : "") + (extra || "") + '>';
+}
+/* 会社の決まりファイル：読みこむと、変わる所を先に見せる。「入れる」を押すまで、設定は変わらない */
+function planHtml(){
+  var L = ui.plan;
+  if (!L) return '<div class="card"><h3>会社の決まりファイル</h3><p class="lead">残業の金額や手当の単価を、ファイルからまとめて入れます。変わる所を確かめてから入れられます。</p><div class="row" style="margin-top:10px"><label class="btn o" tabindex="0">ファイルを選ぶ<input type="file" id="companyFile" accept=".json,application/json" hidden></label></div></div><div class="gap"></div>';
+  return '<div class="card"><h3>' + esc(L.name) + '</h3>' + (L.list.length ? '<p class="lead">次の ' + L.list.length + 'か所が変わります。締めた月は変わりません。</p><table class="e" style="margin-top:8px"><thead><tr><th>項目</th><th>今</th><th>入れた後</th></tr></thead><tbody>' +
+    L.list.map(function(x){ return '<tr><td style="white-space:nowrap">' + esc(x.name) + '</td><td class="muted">' + esc(x.from) + '</td><td><b>' + esc(x.to) + '</b></td></tr>'; }).join("") + '</tbody></table><div class="row" style="margin-top:12px"><button class="btn" data-act="planOk">この内容を入れる</button><button class="btn o" data-act="planNo">やめる</button></div>'
+    : '<p class="lead">もう全部入っています。変わる所はありません。</p><div class="row" style="margin-top:12px"><button class="btn o" data-act="planNo">閉じる</button></div>') + '</div><div class="gap"></div>';
 }
 function viewSetup(){
   var S = Store.db.settings, R = S.rules, h = topHtml("設定", "変更は、締めていない月の計算にすぐ反映されます。", "");
@@ -667,12 +682,17 @@ function viewSetup(){
       R.dayHours.map(function(d, i){ return '<tr><td>' + setInput("rules.dayHours." + i + ".from", "date") + '</td><td>' + setInput("rules.dayHours." + i + ".h", "number") + '</td><td>' + (R.dayHours.length > 1 ? '<button class="btn o s" data-act="delRow" data-path="rules.dayHours" data-i="' + i + '">削除</button>' : "") + '</td></tr>'; }).join("") +
       '</tbody></table><div style="margin-top:8px"><button class="btn o s" data-act="addRow" data-path="rules.dayHours">行を追加</button></div></div><div class="gap"></div>';
     h += '<div class="card"><h3>月給者・残業</h3><div class="form">' +
-      fld("月平均所定労働時間（月給者の時間単価）", setInput("rules.monthHours", "number"), "年間の働く日 × 1日の時間 ÷ 12。255日 × 7時間 ÷ 12 ＝ 148.75") +
-      fld("月平均所定労働日数（月給者の欠勤控除）", setInput("rules.monthDays", "number"), "年間の働く日 ÷ 12。255日 ÷ 12 ＝ 21.25") +
+      fld("月平均所定労働時間（月給者の時間単価）", setInput("rules.monthHours", "number"), "1か月の平均の日数 × 1日の時間。21.7日 × 7時間 ＝ 151.9。遅刻・早退の控除にも使います。") +
+      fld("月平均所定労働日数（月給者の欠勤控除）", setInput("rules.monthDays", "number"), "年間の働く日 ÷ 12。欠勤1日は、月給 ÷ この日数を引きます。") +
+      fld("遅刻・早退の控除のもと", '<select data-set="rules.lateBase"><option value="all"' + (R.lateBase !== "base" ? " selected" : "") + '>基本給 ＋ 「残業の元」の手当</option><option value="base"' + (R.lateBase === "base" ? " selected" : "") + '>基本給だけ</option></select>') +
       fld("残業の警告ライン（時間／月）", setInput("rules.otAlert", "number")) +
       '<div class="fld chk"><label>' + setInput("rules.ot60", "checkbox") + '月60時間超の残業を、さらに25％割増（法定）</label></div>' +
       fld("36協定の起算月", setInput("rules.ot36Start", "number", ' min="1" max="12"'), "「年間集計 → 残業チェック」で、ここから12か月を数えます。") +
       '<div class="fld full"><label>職長手当で数えない人（役員）。日報アプリ上の氏名を「、」で区切る</label><input type="text" value="' + esc(R.yakuin.join("、")) + '" data-set="rules.yakuin" data-t="list"><div class="h">日報の管理画面と同じ人にしておきます。</div></div></div></div><div class="gap"></div>';
+    h += '<div class="card"><h3>現場ごとの特別な手当</h3><p class="lead">決まった現場で、決まった人にだけ付く1日の金額です。職長は「工事名に入っている字」、監督・指揮者は「日報の区分」で見分けます。職長手当・監督手当の行に足します。</p>' + (R.special.length ? '<table class="e" style="margin-top:8px"><thead><tr><th>役</th><th>工事名の字／区分</th><th>人（日報の氏名）</th><th>1日（円）</th><th>ほかの人</th><th></th></tr></thead><tbody>' +
+      R.special.map(function(x, i){ var p = "rules.special." + i + ".", o = function(k, l){ return '<select data-set="' + p + k + '">' + l.map(function(q){ return '<option value="' + q[0] + '"' + (x[k] === q[0] ? " selected" : "") + '>' + q[1] + '</option>'; }).join("") + '</select>'; };
+        return '<tr><td>' + o("kind", [["lead", "職長"], ["kan", "監督・指揮者"]]) + '</td><td>' + setInput(p + "where", "text") + '</td><td>' + setInput(p + "who", "text") + '</td><td>' + setInput(p + "unit", "number") + '</td><td>' + o("others", [["std", "ふつうの金額"], ["none", "付かない"]]) + '</td><td><button class="btn o s" data-act="delRow" data-path="rules.special" data-i="' + i + '">削除</button></td></tr>'; }).join("") + '</tbody></table>' : "") +
+      '<div style="margin-top:8px"><button class="btn o s" data-act="addSpecial">行を追加</button></div></div><div class="gap"></div>';
     var sopt = function(path, opts){ var v = getPath(S, path); return '<select data-set="' + path + '">' + opts.map(function(o){ return '<option value="' + o[0] + '"' + (String(v) === o[0] ? " selected" : "") + '>' + o[1] + '</option>'; }).join("") + '</select>'; };
     h += '<div class="card"><h3>計算方法・端数処理</h3><p class="lead">今お使いの給与ソフトと同じ設定にすると、金額が1円まで合います。</p><div class="form selw" style="margin-top:8px">' +
       fld("毎月の所得税", sopt("rules.taxMethod", [["denshi", "計算式（電子計算機の特例）"], ["hyo", "月額表（源泉徴収税額表を引く）"]]), "どちらも法律で認められた方法です。月ごとの金額は数十円〜数百円違うことがあり、年末調整で同じになります。") +
@@ -684,13 +704,13 @@ function viewSetup(){
       R.minWage.map(function(d, i){ return '<tr><td>' + setInput("rules.minWage." + i + ".from", "date") + '</td><td>' + setInput("rules.minWage." + i + ".yen", "number") + '</td><td>' + (R.minWage.length > 1 ? '<button class="btn o s" data-act="delRow" data-path="rules.minWage" data-i="' + i + '">削除</button>' : "") + '</td></tr>'; }).join("") +
       '</tbody></table><div style="margin-top:8px"><button class="btn o s" data-act="addRow" data-path="rules.minWage">行を追加</button></div></div>';
   } else if (ui.setupTab === "items") {
-    h += '<div class="card"><h3>支給・控除項目</h3><p class="lead">「使う」を外した項目は、明細に出ません。0円の項目も出ません。「残業の元」は、残業などの時間単価（割増賃金の基礎）に含める毎月の手当です（月の手当 ÷ 月平均所定労働時間）。</p><div class="tw" style="margin-top:10px;border:none"><table class="e"><thead><tr><th>使う</th><th>項目名</th><th>計算方法</th><th>倍率・単価</th><th>課税</th><th>雇用保険</th><th>残業の元</th><th></th></tr></thead><tbody>' +
+    h += planHtml() + '<div class="card"><h3>支給・控除項目</h3><p class="lead">「使う」を外した項目は、明細に出ません。0円の項目も出ません。時間の手当は、「一律」に1時間の金額を入れると、その金額で計算します。空なら「1時間あたりの金額 × 倍率」です。「残業の元」は、残業などの時間単価（割増賃金の基礎）に含める毎月の手当です（月の手当 ÷ 月平均所定労働時間）。</p><div class="tw" style="margin-top:10px;border:none"><table class="e"><thead><tr><th>使う</th><th>項目名</th><th>計算方法</th><th>倍率・単価</th><th>課税</th><th>雇用保険</th><th>残業の元</th><th></th></tr></thead><tbody>' +
       S.payItems.map(function(it, i){
-        var p = "payItems." + i + ".", mid = it.type === "time" ? setInput(p + "mult", "number", ' aria-label="倍率"') + (it.kinds ? '<div class="h faint" style="font-size:11.5px">' + esc(it.kinds.join("・")) + '</div>' : "") :
+        var p = "payItems." + i + ".", mid = it.type === "time" ? (it.net === "hd" ? "" : '<div class="flat"><label>一律 ' + setInput(p + "flat", "number", ' aria-label="一律（1時間の円）"') + '</label><label>出張の日 ' + setInput(p + "flatTrip", "number", ' aria-label="出張の日の一律（1時間の円）"') + '</label></div>') + '<div class="flat"><label>' + (num(it.flat) > 0 ? "法律の倍率（くらべる用） " : "倍率 ") + setInput(p + "mult", "number", ' aria-label="倍率"') + '</label></div>' + (it.kinds ? '<div class="h faint" style="font-size:11.5px">' + esc(it.kinds.join("・")) + '</div>' : "") :
           (it.type === "count" ? setInput(p + "unit", "number", ' aria-label="1回の金額"') + '<div class="h faint" style="font-size:11.5px">' + esc(KQ.COUNT_SRC[it.src] || "") + '</div>' : '<span class="faint">—</span>');
         var ded = it.side === "ded";
         return '<tr><td>' + (it.id === "base" ? "" : setInput(p + "on", "checkbox", ' aria-label="使う"')) + '</td><td>' + setInput(p + "name", "text", ' aria-label="名前"') + '</td><td style="font-size:12.5px;color:var(--muted)">' + (ded ? "控除：" : "") + (ITEM_TYPE[it.type] || "") +
-          '</td><td style="width:150px">' + mid + '</td><td>' + (ded ? "" : setInput(p + "taxable", "checkbox", ' aria-label="税金がかかる"')) + '</td><td>' + (ded ? "" : setInput(p + "koyo", "checkbox", ' aria-label="雇用保険"')) +
+          '</td><td style="width:230px">' + mid + '</td><td>' + (ded ? "" : setInput(p + "taxable", "checkbox", ' aria-label="税金がかかる"')) + '</td><td>' + (ded ? "" : setInput(p + "koyo", "checkbox", ' aria-label="雇用保険"')) +
           '</td><td>' + (it.type === "fixed" && !ded ? setInput(p + "inOT", "checkbox", ' aria-label="残業の元"') : "") + '</td><td>' + (String(it.id).indexOf("c_") === 0 ? '<button class="btn o s" data-act="delRow" data-path="payItems" data-i="' + i + '">削除</button>' : "") + '</td></tr>';
       }).join("") + '</tbody></table></div><div class="row" style="margin-top:12px"><button class="btn o s" data-act="addItem" data-type="fixed" data-side="pay">毎月固定の手当を追加</button><button class="btn o s" data-act="addItem" data-type="manual" data-side="pay">その月だけの手当を追加</button><button class="btn o s" data-act="addItem" data-type="fixed" data-side="ded">毎月固定の控除を追加</button></div></div>';
   } else if (ui.setupTab === "rates") {
@@ -711,10 +731,10 @@ function viewSetup(){
       '<table class="e" style="max-width:720px;margin-top:10px"><thead><tr><th>表</th><th>入っている年</th></tr></thead><tbody><tr><td>計算式（電子計算機の特例）</td><td>' + nm(KQ.TAX) + '</td></tr><tr><td>月額表</td><td>' + nm(KQ.GETSU) + '</td></tr><tr><td>賞与の算出率表</td><td>' + nm(KQ.BONUS_TAX) + '</td></tr><tr><td>年末調整</td><td>' + nm(NE.TABLE) + '</td></tr></tbody></table>' +
       '<p class="lead" style="margin-top:10px">表は、支払日の年のものを使います。表がない年は、直近の年の表で計算し、「要確認」に出します。新しい年の表は「年次更新」で追加します。</p><div class="row" style="margin-top:10px"><button class="btn o" data-act="njGo" data-tab="nenji" data-sub="tables">年次更新で表を追加・修正</button></div></div>';
   } else if (ui.setupTab === "data") {
-    if (Store.mode === "firebase") h += '<div class="card"><h3>暗証番号</h3><p class="lead">アプリを開く時の、4けたの番号です。変えると、すべてのパソコンで新しい番号になります。</p><div class="row" style="margin-top:10px"><button class="btn o" data-act="changePin">暗証番号を変える</button></div></div><div class="gap"></div>';
+    if (Store.mode === "firebase") h += '<div class="card"><h3>暗証番号</h3><p class="lead">アプリを開く時の、4けたの番号です。どのパソコンからも、この番号だけで開けます。変えると、すべてのパソコンで新しい番号になります。</p><div class="row" style="margin-top:10px"><button class="btn o" data-act="changePin">暗証番号を変える</button></div></div><div class="gap"></div>' + gateHtml() + devHtml();
     h += '<div class="card"><h3>バックアップ</h3><p class="lead">設定・社員・月ごとの計算を、1つのファイルに保存します。給与の金額が含まれるため、保管場所に注意してください。</p><div class="row" style="margin-top:10px"><button class="btn" data-act="backup">バックアップを保存</button><label class="btn o" tabindex="0">バックアップから戻す<input type="file" id="restoreFile" accept=".json,application/json" hidden></label></div></div><div class="gap"></div>';
     if (Store.mode === "local") h += '<div class="card"><h3>サンプルデータ</h3><p class="lead">今は、' + (Store.db.meta.demo ? "サンプルの社員と日報が入っています。" : "サンプルデータは入っていません。") + '</p><div class="row" style="margin-top:10px"><button class="btn o" data-act="resetDemo">サンプルデータに戻す</button><button class="btn o" data-act="resetEmpty">すべて削除して、空の状態にする</button></div></div><div class="gap"></div>';
-    h += '<div class="card"><h3>データの保存先</h3><p class="lead">' + (Store.mode === "firebase" ? "Firebase（ログインした事務担当者だけが閲覧できます）" : "このPCのブラウザ内（試用モード）。ほかのPCからは見えません。本番では Firebase に接続します。") + '</p></div>';
+    h += '<div class="card"><h3>データの保存先</h3><p class="lead">' + (Store.mode === "firebase" ? "Firebase（暗証番号を入れた「使えるパソコン」だけが見られます）" : "このPCのブラウザ内（試用モード）。ほかのPCからは見えません。本番では Firebase に接続します。") + '</p></div>';
   } else {
     var log = Store.db.log.slice(-100).reverse();
     h += '<div class="card"><h3>変更履歴</h3>' + (log.length ? '<table class="e"><thead><tr><th>日時</th><th>操作者</th><th>内容</th></tr></thead><tbody>' + log.map(function(l){ return '<tr><td style="white-space:nowrap">' + dt(l.at) + '</td><td>' + esc(l.who) + '</td><td>' + esc(l.what) + '</td></tr>'; }).join("") + '</tbody></table>' : '<p class="lead">まだ、ありません。</p>') + '</div>';
@@ -722,59 +742,44 @@ function viewSetup(){
   return h;
 }
 
-/* ================= ログイン（本番だけ）================= */
-function viewLogin(){
-  root.innerHTML = '<div class="loginwrap"><div class="side"><h1>' + esc(CFG.appName || "おまかせ給与") + '</h1><p>給与計算・明細・年末調整</p><div class="ft">登録された事務担当者だけが利用できます。</div></div>' +
-    '<form class="login" id="loginForm"><h2>ログイン</h2><p class="lead">このパソコンでは、はじめの1回だけ入れます。次からは4けたの暗証番号だけで開けます。</p>' +
-    '<div class="fld"><label for="lgMail">メールアドレス</label><input id="lgMail" type="email" autocomplete="username" required></div>' +
-    '<div class="fld"><label for="lgPw">パスワード</label><input id="lgPw" type="password" autocomplete="current-password" required></div>' +
-    '<button class="btn" type="submit">ログイン</button><div class="err" role="alert">' + esc(ui.loginErr) + '</div></form></div>';
-  document.getElementById("loginForm").addEventListener("submit", function(ev){
-    ev.preventDefault();
-    Store.signIn(document.getElementById("lgMail").value.trim(), document.getElementById("lgPw").value)
-      .then(function(){ return gate(true); })
-      .catch(function(e){
-        ui.loginErr = e && e.code === "PERMISSION_DENIED" ? "このメールは、事務所の名簿に入っていません。" : "ログインできませんでした。メールとパスワードを確かめてください。";
-        if (e && e.code === "PERMISSION_DENIED") Store.signOut();
-        viewLogin();
-      });
-  });
-}
-
-/* ---------- 4けたの暗証番号 ---------- */
+/* ================= 入り口（本番だけ。4けたの暗証番号だけで開ける）================= */
 function pinPage(inner){
-  root.innerHTML = '<div class="loginwrap"><div class="side"><h1>' + esc(CFG.appName || "おまかせ給与") + '</h1><p>給与計算・明細・年末調整</p><div class="ft">' + esc(Store.who()) + '</div></div><form class="login" id="pinForm" autocomplete="off">' + inner + '</form></div>';
+  root.innerHTML = '<div class="loginwrap"><div class="side"><h1>' + esc(CFG.appName || "おまかせ給与") + '</h1><p>給与計算・明細・年末調整</p></div><form class="login" id="pinForm" autocomplete="off">' + inner + '</form></div>';
 }
 function pinField(id, label){ return '<div class="fld"><label for="' + id + '">' + label + '</label><input id="' + id + '" class="pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off" required></div>'; }
 function digits(el){ el.value = el.value.replace(/[０-９]/g, function(c){ return String.fromCharCode(c.charCodeAt(0) - 0xFEE0); }).replace(/\D/g, "").slice(0, 4); return el.value; }
-/* ログインのあと：番号がまだ無ければ決める。あれば、番号をたずねる（パスワードで入った直後と、このタブで開いたあとは、たずねない） */
-function gate(fresh){
+/* 登録ずみのパソコンは、番号をここでたしかめる（このタブで開いたあとは、たずねない）。はじめてのパソコンは、番号が合えば、その場で登録する */
+function gate(){
+  if (!Store.user) { viewPin(null, ""); return Promise.resolve(); }
   return Store.getLock().then(function(lock){
     if (!lock) { viewSetPin(false); return; }
-    if (fresh) Store.markOpen();
     if (Store.isOpen()) return start();
     viewPin(lock, "");
+  }, function(e){
+    if (!Store.denied(e)) throw e;
+    viewPin(null, "");
   });
 }
+/* lock＝登録ずみのパソコンの時だけ入る。null は、はじめてのパソコン */
 function viewPin(lock, err){
-  pinPage('<h2>暗証番号</h2>' + pinField("pin1", "数字4けた") + '<button class="btn" type="submit">開く</button><div class="err" role="alert">' + esc(err) + '</div><button class="btn o s" type="button" id="pinOther">番号を忘れた・別の人で入る</button>');
+  pinPage('<h2>暗証番号</h2>' + pinField("pin1", "数字4けた") + '<button class="btn" type="submit">開く</button><div class="err" role="alert">' + esc(err) + '</div>');
   var f = document.getElementById("pinForm"), el = document.getElementById("pin1"), busy = false;
+  var closed = "番号のまちがいが続いたので、新しいパソコンの受付を止めています。もう使えているパソコンの「設定 → データ」で、受付を元に戻してください。";
   function go1(){
     if (busy || el.value.length !== 4) return;
-    busy = true;
-    Store.checkPin(el.value, lock).then(function(r){
+    busy = true; el.disabled = true;
+    (lock ? Store.checkPin(el.value, lock) : Store.join(el.value)).then(function(r){
       if (r.ok) return start();
-      if (!r.left) { ui.loginErr = "暗証番号を5回まちがえたので、ログインを切りました。メールとパスワードで入り直してください。"; viewLogin(); return; }
-      viewPin(lock, "番号がちがいます。あと" + r.left + "回まちがえると、ログインが切れます。");
-    }).catch(function(e){ busy = false; toast("開けませんでした。" + (e && e.message || "")); });
+      if (lock) viewPin(r.left ? lock : null, r.left ? "番号がちがいます。あと" + r.left + "回まちがえると、このパソコンの登録が外れます。" : "5回まちがえたので、このパソコンの登録を外しました。正しい番号を入れると、また登録されます。");
+      else viewPin(null, r.none ? "暗証番号が、まだ決まっていません。" : (r.closed ? closed : "番号がちがいます。あと" + r.left + "回まちがえると、受付が止まります。"));
+    }).catch(function(){ viewPin(lock, "つながりませんでした。インターネットを確かめて、もう一度入れてください。"); });
   }
   el.addEventListener("input", function(){ digits(el); go1(); });
   f.addEventListener("submit", function(ev){ ev.preventDefault(); digits(el); go1(); });
-  document.getElementById("pinOther").addEventListener("click", function(){ Store.signOut().then(function(){ ui.loginErr = ""; viewLogin(); }); });
   el.focus();
 }
 function viewSetPin(change, err){
-  pinPage('<h2>暗証番号を' + (change ? "変える" : "決める") + '</h2><p class="lead">次から、この4けただけで開けます。番号は、ログインする全員で同じです。</p>' + pinField("pin1", "数字4けた") + pinField("pin2", "もう一度") +
+  pinPage('<h2>暗証番号を' + (change ? "変える" : "決める") + '</h2><p class="lead">この4けただけで、どのパソコンからも開けます。番号は、使う人みんなで同じです。</p>' + pinField("pin1", "数字4けた") + pinField("pin2", "もう一度") +
     '<button class="btn" type="submit">この番号にする</button><div class="err" role="alert">' + esc(err || "") + '</div>' + (change ? '<button class="btn o s" type="button" id="pinBack">やめる</button>' : ""));
   var a = document.getElementById("pin1"), b = document.getElementById("pin2");
   [a, b].forEach(function(x){ x.addEventListener("input", function(){ digits(x); if (x === a && a.value.length === 4) b.focus(); }); });
@@ -789,6 +794,28 @@ function viewSetPin(change, err){
     }).catch(function(e){ viewSetPin(change, "保存できませんでした。" + (e && e.message || "")); });
   });
   a.focus();
+}
+
+/* 新しいパソコンが入った・番号のまちがいが続いた時の知らせ（ホームと設定に出す） */
+function gateHtml(){
+  if (Store.mode !== "firebase") return "";
+  var me = Store.me(), nw = Object.keys(Store.devices).filter(function(k){ return k !== me && Store.devices[k].fresh; }).map(function(k){ return Store.devices[k]; }), h = "";
+  if (nw.length) h += '<div class="warnbox">新しいパソコンが、暗証番号で入りました：' + nw.map(function(d){ return esc(d.name) + "（" + esc(d.kind || "") + "　" + dt(d.at) + "）"; }).join("、") + '。心当たりがない時は、「設定 → データ」で外して、暗証番号を変えてください。 <button class="btn s" data-act="devSeen">確認しました</button>' + (ui.tab === "setup" ? "" : ' <button class="btn o s" data-act="gateOpen">設定を開く</button>') + '</div>';
+  if (Store.tries >= 3) h += '<div class="warnbox">はじめてのパソコンから、暗証番号のまちがいが ' + Store.tries + '回ありました。' + (Store.tries >= Store.JOIN_MAX ? "新しいパソコンの受付を止めています（今使えているパソコンは、そのまま使えます）。" : "") + ' <button class="btn s" data-act="gateReset">確認して、受付を元に戻す</button></div>';
+  return h;
+}
+function loadGate(){
+  if (Store.mode !== "firebase" || (ui.gateAt && Date.now() - ui.gateAt < CHK_EVERY)) return;
+  var first = !ui.gateAt; ui.gateAt = Date.now();
+  if (first) return;   /* 開いた直後は、start で読んである */
+  Store.loadGate().then(function(){ whenIdle(function(){ if (Store.db && ui.tab === "home") render(); }); }).catch(function(){});
+}
+function devHtml(){
+  var me = Store.me(), D = Store.devices, ks = Object.keys(D).sort(function(a, b){ return num(D[a].at) - num(D[b].at); });
+  return '<div class="card"><h3>使えるパソコン</h3><p class="lead">暗証番号を入れたパソコンの一覧です。名前は変えられます。知らないパソコンがあれば外して、暗証番号も変えてください。</p><table class="e" style="max-width:760px;margin-top:10px"><thead><tr><th>名前</th><th>種類</th><th>登録した日</th><th>最後に開いた日</th><th></th></tr></thead><tbody>' +
+    ks.map(function(k){ var d = D[k];
+      return '<tr><td><input type="text" value="' + esc(d.name) + '" maxlength="20" data-dev="' + esc(k) + '" aria-label="パソコンの名前"></td><td>' + esc(d.kind || "") + '</td><td>' + dt(d.at) + '</td><td>' + dt(d.last) + '</td><td>' +
+        (k === me ? "このパソコン" : (d.adm ? "" : '<button class="btn o s" data-act="devDrop" data-id="' + esc(k) + '">外す</button>')) + '</td></tr>'; }).join("") + '</tbody></table></div><div class="gap"></div>';
 }
 
 /* ================= 画面を出す ================= */
@@ -990,6 +1017,7 @@ function checkNippo(auto){
 }
 /* 画面を出した時に、前の照合から時間がたっていたら、もう一度たしかめる */
 function maybeCheck(){
+  if (ui.tab === "home") loadGate();
   if (["home", "people"].indexOf(ui.tab) >= 0) loadRoster();
   if (["home", "time", "pay"].indexOf(ui.tab) < 0) return;
   autoFetch();
@@ -1035,11 +1063,20 @@ var act = {
   setupTab: function(d){ ui.setupTab = d.k; render(); },
   print: function(){ doPrint(); },
   lockNow: function(){
-    var go2 = function(){ ui.empDirty = false; ui.lawDirty = false; ui.emp = null; ui.law = null; ui.pick = null; M = null; Y = null; NX = null; TX = null; Store.lockNow(); gate(false).catch(function(){ toast("つながりませんでした。インターネットを確かめてください。"); }); };
+    var go2 = function(){ ui.empDirty = false; ui.lawDirty = false; ui.emp = null; ui.law = null; ui.pick = null; M = null; Y = null; NX = null; TX = null; Store.lockNow(); gate().catch(function(){ toast("つながりませんでした。インターネットを確かめてください。"); }); };
     if (ui.empDirty || ui.lawDirty) ask("保存していない変更があります", "変更を破棄して、画面をロックしますか？", "破棄する", true).then(function(ok){ if (ok) go2(); }); else go2();
   },
   changePin: function(){ viewSetPin(true); },
-  signOut: function(){ Store.signOut().then(function(){ ui.loginErr = ""; viewLogin(); }); },
+  gateOpen: function(){ ui.setupTab = "data"; go("setup"); },
+  devDrop: function(d){
+    var v = Store.devices[d.id]; if (!v) return;
+    ask(v.name + " を外しますか？", "外したパソコンは、もう一度番号を入れるまで、中を見られなくなります。\n\n番号を知っている人を止めたい時は、外すだけでは足りません。暗証番号も変えてください。", "外す", true).then(function(ok){
+      if (!ok) return;
+      Store.setDevice(d.id, null).then(function(){ Store.log("使えるパソコンから外した：" + v.name); render(); toast(v.name + " を外しました"); }, function(){ toast("外せませんでした。インターネットを確かめてください"); });
+    });
+  },
+  devSeen: function(){ Object.keys(Store.devices).forEach(function(k){ if (Store.devices[k].fresh && k !== Store.me()) Store.setDevice(k, { fresh: null }); }); render(); },
+  gateReset: function(){ Store.resetTries().then(function(){ Store.log("番号のまちがいの回数を0に戻した"); render(); toast("受付を元に戻しました"); }, function(){ toast("戻せませんでした。インターネットを確かめてください"); }); },
 
   fetchNippo: function(){
     toast("日報アプリから読み込み中…");
@@ -1227,13 +1264,19 @@ var act = {
     ui.emp = clone(e); ui.empDirty = false; refresh(); toast("保存しました");
   },
 
+  planOk: function(){
+    var L = ui.plan; if (!L) return; ui.plan = null;
+    Store.applyCompany(L).then(function(){ Store.log("会社の決まりファイルを入れた：" + L.name + "（" + L.list.length + "か所）"); refresh(); toast("会社の決まりを入れました"); }, function(){ refresh(); toast("保存できませんでした。インターネットを確かめて、もう一度入れてください"); });
+  },
+  planNo: function(){ ui.plan = null; render(); },
+  addSpecial: function(){ Store.db.settings.rules.special.push({ kind: "lead", where: "", who: "", unit: 0, others: "std" }); saveSettings("現場ごとの特別な手当を追加"); },
   addRow: function(d){
     var list = getPath(Store.db.settings, d.path), last = list[list.length - 1] || {}, row = clone(last);
     row.from = (d.path === "rules.dayHours" || d.path === "rules.minWage") ? today() : today().slice(0, 7);
     list.push(row); saveSettings("行を追加");
   },
   delRow: function(d){
-    var list = getPath(Store.db.settings, d.path), i = Number(d.i), name = list[i] && (list[i].name || list[i].from || "");
+    var list = getPath(Store.db.settings, d.path), i = Number(d.i), name = list[i] && (list[i].name || list[i].from || [list[i].where, list[i].who].filter(Boolean).join("・") || "");
     ask("この行を削除しますか？", String(name), "消す", true).then(function(ok){ if (!ok) return; list.splice(i, 1); saveSettings("行を削除：" + name); });
   },
   addItem: function(d){
@@ -1268,8 +1311,22 @@ root.addEventListener("keydown", function(ev){
 });
 root.addEventListener("change", function(ev){
   var t = ev.target, d = t.dataset;
+  if (d.dev != null) {
+    var dn = t.value.trim().slice(0, 20); if (!dn || !Store.devices[d.dev]) { render(); return; }
+    Store.setDevice(d.dev, { name: dn }).then(function(){ render(); toast("名前を変えました"); }, function(){ toast("保存できませんでした"); }); return;
+  }
   if (d.pick != null && ui.pick) { ui.pick[d.pick] = t.checked; renderPick(d.pick); return; }
   if (t.id === "nippoFile" && t.files[0]) { readJsonFile(t.files[0], function(o){ applyRows(Store.rowsFromJson(o, ui.ym), "ファイル"); }); return; }
+  if (t.id === "companyFile" && t.files[0]) {
+    var cf = new FileReader();
+    cf.onload = function(){
+      var o = null; try { o = JSON.parse(cf.result); } catch (e) {}
+      var L = KQ.companyPlan(Store.db.settings, Store.db.employees, o);
+      if (!L.ok) { toast("会社の決まりファイルではないようです"); t.value = ""; return; }
+      ui.plan = L; render();
+    };
+    cf.readAsText(t.files[0]); return;
+  }
   if (t.id === "restoreFile" && t.files[0]) {
     readJsonFile(t.files[0], function(o){
       ask("バックアップから戻しますか？", "今のデータは、ファイルの内容で置きかわります。", "戻す", true).then(function(ok){
@@ -2137,13 +2194,13 @@ function defaultYm(){
   return KQ.ymAdd(today().slice(0, 7), -1);   /* 通常は、先月の分を計算する */
 }
 function boot(){
-  ui.auto = {}; ui.pick = null;
+  ui.auto = {}; ui.pick = null; ui.plan = null;
   ui.ym = defaultYm(); ui.sel = null; ui.emp = null; ui.edit = null; ui.checked = null;
   var t = location.hash.replace("#", "");
   ui.tab = TABS.indexOf(t) >= 0 ? t : "home";
   return loadCur(ui.ym).then(refresh);
 }
-function start(){ return Store.loadAll().then(boot).then(hotRestore); }
+function start(){ return Store.loadAll().then(function(){ return Store.enter().catch(function(){}); }).then(boot).then(hotRestore); }
 /* サンプルのページが新しい版に入れかわった時、見ていた所と、入力の途中の社員を戻す */
 function hotRestore(){
   var h = window.claude && window.claude.hot;
@@ -2162,15 +2219,11 @@ Store.onError = toast;
 if (CFG.firebase && !CFG.firebase.apiKey) {
   /* つなぐ先の設定が、とちゅう。ためしモードで開くと、本物のデータをブラウザの中だけに入れてしまうので、開かない */
   root.innerHTML = '<div class="loginwrap"><div class="side"><h1>' + esc(CFG.appName || "おまかせ給与") + '</h1><p>給与計算・明細・年末調整</p></div>' +
-    '<div class="login"><h2>準備中です</h2><p>つなぐ先の設定が、まだ終わっていません。<br>設定が終わると、ここにログインの画面が出ます。</p></div></div>';
+    '<div class="login"><h2>準備中です</h2><p>つなぐ先の設定が、まだ終わっていません。<br>設定が終わると、ここに暗証番号の画面が出ます。</p></div></div>';
 } else
 Store.init().then(function(){
   if (Store.mode === "firebase") {
-    if (!Store.user) { viewLogin(); return; }
-    return gate(false).catch(function(e){
-      if (!e || e.code !== "PERMISSION_DENIED") throw e;
-      return Store.signOut().then(function(){ ui.loginErr = "このメールは、事務所の名簿に入っていません。"; viewLogin(); });
-    });
+    return gate();
   }
   return start();
 }).catch(function(e){

@@ -264,12 +264,12 @@ R.sheetSettings = function(db){
   var S = db.settings, c = S.company, r = S.rules, rows = [[{ v: "会社の決まり", s: "title" }], ["項目", "内容"]];
   rows.push(["会社の名前", c.name || ""], ["支払日", (num(c.payOffset) ? "次の月の" : "同じ月の") + (c.payDay === "end" ? "末日" : c.payDay + "日")], ["社会保険を引く月", c.shahoMonth === "pay" ? "支払う月の分" : "働いた月の分"],
     ["月給の人の1か月の時間", num(r.monthHours)], ["月給の人の1か月の日数", num(r.monthDays)], ["残業60時間超の増し", r.ot60 ? "する" : "しない"], ["残業を知らせる時間", num(r.otAlert)],
-    ["36協定の1年が始まる月", num(r.ot36Start) + "月"], ["職長手当で数えない人", (r.yakuin || []).join("、")]);
+    ["36協定の1年が始まる月", num(r.ot36Start) + "月"], ["職長手当で数えない人", (r.yakuin || []).join("、")], ["現場ごとの特別な手当", KQ.specialText(r.special)]);
   (r.dayHours || []).forEach(function(d){ rows.push(["1日の時間（" + d.from + " から）", num(d.h)]); });
   (r.minWage || []).forEach(function(d){ rows.push(["最低賃金（" + d.from + " から）", num(d.yen)]); });
   rows.push([], [{ v: "手当と控除", s: "title" }], [H("名前"), H("支給か控除か"), H("種類"), H("倍率／1回の金額"), H("使う"), H("税金がかかる"), H("雇用保険"), H("残業の元")]);
   (S.payItems || []).forEach(function(i){
-    rows.push([i.name, i.side === "ded" ? "控除" : "支給", i.type, i.type === "time" ? { v: num(i.mult), s: "num2" } : (i.type === "count" ? num(i.unit) : ""), i.on === false ? "" : "○",
+    rows.push([i.name, i.side === "ded" ? "控除" : "支給", i.type, i.type === "time" ? (num(i.flat) > 0 ? KQ.itemText(i) : { v: num(i.mult), s: "num2" }) : (i.type === "count" ? num(i.unit) : ""), i.on === false ? "" : "○",
       i.side === "ded" ? "" : (i.taxable === false ? "" : "○"), i.side === "ded" ? "" : (i.koyo === false ? "" : "○"), i.inOT ? "○" : ""]);
   });
   rows.push([], [{ v: "保険の率", s: "title" }], [H("何月分から"), H("健康保険（％）"), H("介護保険（％）"), H("厚生年金（％）")]);

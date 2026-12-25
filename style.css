@@ -424,3 +424,7 @@ table.nj td,table.nj th{white-space:normal}
 table.nj td:first-child,table.nj td:nth-child(4),table.nj td:last-child{white-space:nowrap}
 table.e.grid.wide input{width:92px}
 .card .form.selw .fld select{max-width:100%}
+
+.flat{display:flex;gap:10px;margin:2px 0}
+.flat label{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);white-space:nowrap}
+.flat input{width:72px}

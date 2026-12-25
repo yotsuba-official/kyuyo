@@ -1,6 +1,6 @@
 /* おまかせ給与 — データのしまい場所
    試用モード（config.js の firebase が null）：このブラウザの中（localStorage）にしまう
-   本番（firebase が入っている）：Firebase Realtime Database の data/ の下にしまう。メールとパスワードでログインした、事務所の名簿の人だけ
+   本番（firebase が入っている）：Firebase Realtime Database の data/ の下にしまう。4けたの暗証番号を入れて「使えるパソコン」に登録されたパソコンだけ
 
    データの形（どちらのモードも同じ）
      meta      … { v, demo }
@@ -13,7 +13,7 @@
 var CFG = window.KQ_CONFIG || {};
 var LS_KEY = "omakase-kyuyo.v1";
 var Store = { mode: "local", db: null, user: null, canSave: true, onError: function(){} };
-var loaded = {}, fbRoot = null, fbAuth = null;
+var loaded = {}, fbRoot = null, fbAuth = null, fbDb = null;
 
 function clean(v){ return v === undefined ? null : JSON.parse(JSON.stringify(v)); }
 function emptyDb(){ return { meta: { v: 1, demo: false }, settings: KQ.defaultSettings(), employees: {}, months: {}, bonuses: {}, nencho: {}, log: [] }; }
@@ -52,10 +52,13 @@ function fixSettings(s){
   s.rules.dayHours = arr(s.rules.dayHours); s.rules.yakuin = arr(s.rules.yakuin);
   s.rules.minWage = arr(s.rules.minWage);
   s.rules.holidayAdd = arr(s.rules.holidayAdd); s.rules.holidayDel = arr(s.rules.holidayDel);
+  s.rules.special = arr(s.rules.special);
   s.law = fixLaw(s.law);
   s.nippoSkip = arr(s.nippoSkip);   /* 日報の名簿にいるが、給与の対象外にした人の名前 */
   s.payItems = arr(s.payItems); if (!s.payItems.length) s.payItems = d.payItems;
-  s.payItems.forEach(function(i){ if (i.kinds) i.kinds = arr(i.kinds); });
+  /* 前の設定の数え方の名前を、給料用（現場ごとの特別な手当・移動だけの日を分けたもの）に読みかえる */
+  var SRC = { allow: "allowP", kanN: "kanP", shikiN: "shikiP", tripD: "tripP" };
+  s.payItems.forEach(function(i){ if (i.kinds) i.kinds = arr(i.kinds); if (i.type === "count" && SRC[i.src]) i.src = SRC[i.src]; });
   s.rates = s.rates || {};
   ["shaho", "kodomo", "koyo", "kyoshutsu", "rosai"].forEach(function(k){ s.rates[k] = arr(s.rates[k]); if (!s.rates[k].length && d.rates[k]) s.rates[k] = d.rates[k]; });
   return s;
@@ -132,24 +135,25 @@ function initFirebase(){
     .then(function(){
       firebase.initializeApp(CFG.firebase);
       fbAuth = firebase.auth();
-      fbRoot = firebase.database().ref("data");
+      fbDb = firebase.database();
+      fbRoot = fbDb.ref("data");
       Store.mode = "firebase";
-      /* 1回ログインしたパソコンは覚えておく。そのかわり、開くたびに4けたの暗証番号をたずねる（app.js の gate） */
+      /* 1回登録したパソコンは覚えておく。そのかわり、開くたびに4けたの暗証番号をたずねる（app.js の gate） */
       return fbAuth.setPersistence(firebase.auth.Auth.Persistence.LOCAL);
     })
     .then(function(){
       return new Promise(function(res){ var off = fbAuth.onAuthStateChanged(function(u){ Store.user = u; off(); res(); }); });
     });
 }
-Store.signIn = function(email, pw){
-  return fbAuth.signInWithEmailAndPassword(email, pw).then(function(c){ Store.user = c.user; });
-};
-Store.signOut = function(){ kv("sessionStorage", K_OPEN, null); Store.user = null; Store.db = null; loaded = {}; return fbAuth ? fbAuth.signOut() : Promise.resolve(); };
-/* ---------- 4けたの暗証番号（画面の鍵）----------
-   メールとパスワードで入ったことのあるパソコンで、次から番号だけで開けるようにするもの。
-   番号そのものは、プログラムにもデータベースにも書かない。data/lock に { salt, hash }（元に戻せない形）だけを置く。
-   data/ の下なので、名簿の人がログインしたパソコンでしか読めない。番号だけ知っていても、ほかのパソコンからは入れない。 */
-var PIN_MAX = 5, K_FAIL = "omakase-kyuyo.pinfail", K_OPEN = "omakase-kyuyo.open";
+/* ---------- 4けたの暗証番号だけで開ける ----------
+   メールもパスワードも使わない。はじめてのパソコンでも、番号が合えば、その場で「使えるパソコン」に登録される。
+   ・番号そのものは、プログラムにもデータベースにも書かない。data/lock に { salt, hash }（元に戻せない形）だけを置く
+   ・はじめてのパソコンの番号が合っているかは、画面ではなく、データベースの守りのルール（database.rules.json）が決める。
+     画面のプログラムを書きかえても、番号が合わなければ、中のデータは1つも読めない
+   ・4けたは1万通りしかないので、はじめてのパソコンからのまちがいは、全部合わせて10回まで（gate/try の n）。
+     10回になると新しいパソコンの受付が止まり、登録ずみのパソコンで元に戻すまで、だれも登録できない */
+var PIN_MAX = 5, JOIN_MAX = 10, K_FAIL = "omakase-kyuyo.pinfail", K_JOIN = "omakase-kyuyo.joinfail", K_OPEN = "omakase-kyuyo.open";
+Store.JOIN_MAX = JOIN_MAX;
 function kv(st, k, v){ try { var s = window[st]; if (v === undefined) return s.getItem(k); if (v === null) s.removeItem(k); else s.setItem(k, v); } catch (e) {} return null; }
 function uid(){ return Store.user ? String(Store.user.uid || Store.user.email) : ""; }
 function hex(buf){ return Array.prototype.map.call(new Uint8Array(buf), function(b){ return ("0" + b.toString(16)).slice(-2); }).join(""); }
@@ -165,7 +169,7 @@ Store.setPin = function(pin){
   var salt = hex(crypto.getRandomValues(new Uint8Array(16)));
   return pinHash(pin, salt).then(function(h){ return fbRoot.child("lock").set({ salt: salt, hash: h }); }).then(function(){ Store.markOpen(); });
 };
-/* 返すもの：{ ok } か { ok:false, left:あと何回 }。続けて5回まちがえたら、ログインを切る */
+/* 登録ずみのパソコンで、番号をたしかめる。返すもの：{ ok } か { ok:false, left:あと何回 }。続けて5回まちがえたら、このパソコンの登録を外す */
 Store.checkPin = function(pin, lock){
   var n = Number(kv("localStorage", K_FAIL)) || 0;
   return pinHash(pin, lock.salt).then(function(h){
@@ -173,15 +177,91 @@ Store.checkPin = function(pin, lock){
     n++; kv("localStorage", K_FAIL, String(n));
     if (n < PIN_MAX) return { ok: false, left: PIN_MAX - n };
     kv("localStorage", K_FAIL, null);
-    return Store.signOut().then(function(){ return { ok: false, left: 0 }; });
+    return Store.leave().then(function(){ return { ok: false, left: 0 }; });
   });
 };
+/* このパソコンの登録を外す */
+Store.leave = function(){
+  var me = uid();
+  return fbDb.ref("devices/" + me).remove().catch(function(){}).then(function(){
+    kv("sessionStorage", K_OPEN, null); Store.user = null; Store.db = null; loaded = {};
+    return fbAuth.signOut();
+  });
+};
+function stamp(){ return firebase.database.ServerValue.TIMESTAMP; }
+function read1(path){ return fbDb.ref(path).once("value").then(function(s){ return s.val(); }); }
+function denied(e){ return !!e && /permission.denied/i.test(String(e.code || e.message || "")); }
+Store.denied = denied;
+/* 番号を1回出す。ルールが「回数を1つふやすこと」と「10回まで」を守らせる。ほかのパソコンと同時だった時は、数え直してもう一度。返すもの：何回目か（0＝受付が止まっている） */
+function tryPin(h, again){
+  return read1("gate/try/n").then(function(n){
+    n = Number(n) || 0;
+    if (n >= JOIN_MAX) return 0;
+    return fbDb.ref("gate/try").set({ n: n + 1, uid: uid(), h: h, at: stamp() }).then(function(){ return n + 1; }, function(e){
+      if (denied(e) && again > 0) return tryPin(h, again - 1);
+      throw e;
+    });
+  });
+}
+function kindOf(){ var u = navigator.userAgent; return /iPhone|iPad/.test(u) ? "iPhone・iPad" : (/Android/.test(u) ? "Android" : (/Windows/.test(u) ? "Windows" : (/Mac/.test(u) ? "Mac" : "ほか"))); }
+/* はじめてのパソコン：番号が合えば「使えるパソコン」に登録する。
+   返すもの：{ ok } か { ok:false, left } か { ok:false, closed:true }（受付が止まっている）か { ok:false, none:true }（番号がまだ決まっていない） */
+Store.join = function(pin){
+  var mine = Number(kv("localStorage", K_JOIN)) || 0;
+  return (Store.user ? Promise.resolve() : fbAuth.signInAnonymously().then(function(c){ Store.user = c.user; }))
+    .then(function(){ return read1("data/lock/salt"); })
+    .then(function(salt){
+      if (!salt) return { ok: false, none: true };
+      return pinHash(pin, salt).then(function(h){ return tryPin(h, 3); }).then(function(n){
+        if (!n) return { ok: false, closed: true };
+        return fbDb.ref("devices/" + uid()).set({ at: stamp(), last: stamp(), name: "パソコン", kind: kindOf(), fresh: true }).then(function(){
+          /* 合っていた。自分のまちがいの分だけ、回数を戻す（ほかの人のまちがいは、残して知らせる） */
+          var rest = Math.max(0, n - 1 - mine);
+          kv("localStorage", K_JOIN, null);
+          Store.markOpen();
+          return fbDb.ref("gate/try").set(rest ? { n: rest, uid: "-", h: "-", at: stamp() } : null).catch(function(){}).then(function(){ return { ok: true }; });
+        }, function(e){
+          if (!denied(e)) throw e;
+          kv("localStorage", K_JOIN, String(mine + 1));
+          return n >= JOIN_MAX ? { ok: false, closed: true } : { ok: false, left: JOIN_MAX - n };
+        });
+      });
+    });
+};
+/* 使えるパソコンの一覧と、番号のまちがいの回数。開いた時に読む */
+Store.devices = {}; Store.tries = 0;
+Store.loadGate = function(){
+  if (Store.mode !== "firebase") return Promise.resolve();
+  return Promise.all([read1("devices"), read1("gate/try/n")]).then(function(r){ Store.devices = r[0] || {}; Store.tries = Number(r[1]) || 0; });
+};
+Store.me = uid;
+/* 開いた時：このパソコンに名前をつけて、使った日を残す */
+Store.enter = function(){
+  if (Store.mode !== "firebase") return Promise.resolve();
+  return Store.loadGate().then(function(){
+    var me = uid(), d = Store.devices[me], up = { last: stamp() };
+    if (!d) up = { at: stamp(), last: stamp(), name: "パソコン", kind: kindOf(), adm: true };
+    if (!d || d.name === "パソコン") {
+      var used = {}, i = 1;
+      Object.keys(Store.devices).forEach(function(k){ used[Store.devices[k].name] = 1; });
+      while (used["パソコン" + i]) i++;
+      up.name = "パソコン" + i;
+    }
+    Store.devices[me] = Object.assign({}, d, up, { last: Date.now(), at: d ? d.at : Date.now() });
+    return fbDb.ref("devices/" + me).update(up);
+  });
+};
+Store.setDevice = function(id, up){
+  if (up) Object.assign(Store.devices[id], up); else delete Store.devices[id];
+  return up ? fbDb.ref("devices/" + id).update(up) : fbDb.ref("devices/" + id).remove();
+};
+Store.resetTries = function(){ Store.tries = 0; return fbDb.ref("gate/try").remove(); };
 /* このタブを開いているあいだは、読み直しても番号をたずねない */
 Store.markOpen = function(){ kv("localStorage", K_FAIL, null); kv("sessionStorage", K_OPEN, uid()); };
 Store.isOpen = function(){ return !!uid() && kv("sessionStorage", K_OPEN) === uid(); };
 Store.lockNow = function(){ kv("sessionStorage", K_OPEN, null); Store.db = null; loaded = {}; };
 
-/* ログインしたあとに、設定と社員を読む。はじめての時は、空のデータを作る */
+/* 番号で開いたあとに、設定と社員を読む。はじめての時は、空のデータを作る */
 Store.loadAll = function(){
   if (Store.mode !== "firebase") return Promise.resolve();
   return Promise.all(["meta", "settings", "employees", "bonuses", "nencho"].map(function(k){ return fbRoot.child(k).once("value"); }))
@@ -229,14 +309,25 @@ Store.set = function(path, value){
   if (path[0] === "settings" && window.KQ_LAW) window.KQ_LAW.apply(Store.db.settings);     /* 表や祝日を直したら、すぐ計算に使う */
   if (Store.mode === "firebase") {
     return fbRoot.child(path.join("/")).set(clean(value)).catch(function(e){
-      Store.onError("保存できませんでした。電波と、ログインを確かめてください。（" + (e && e.code || e) + "）");
+      Store.onError(denied(e) ? "保存できませんでした。このパソコンの登録が外されています。画面をロックして、番号を入れ直してください。" : "保存できませんでした。インターネットを確かめてください。（" + (e && e.code || e) + "）");
       throw e;
     });
   }
   saveLocal();
   return Promise.resolve();
 };
-Store.who = function(){ return Store.mode === "firebase" ? ((Store.user && Store.user.email) || "?") : "試し"; };
+Store.who = function(){ return Store.mode === "firebase" ? ((Store.devices[uid()] && Store.devices[uid()].name) || "パソコン") : "試し"; };
+/* 会社の決まりファイルを入れる（calc.js の companyPlan で作った、入れかえ後の設定） */
+Store.applyCompany = function(p){
+  Store.db.settings = fixSettings(p.S); if (window.KQ_LAW) window.KQ_LAW.apply(Store.db.settings);
+  p.emps.forEach(function(k){ Store.db.employees[k].payType = "monthly"; });
+  if (Store.mode === "firebase") {
+    var up = { settings: clean(Store.db.settings) };
+    p.emps.forEach(function(k){ up["employees/" + k + "/payType"] = "monthly"; });
+    return fbRoot.update(up);
+  }
+  saveLocal(); return Promise.resolve();
+};
 Store.log = function(what){
   var rec = { at: Date.now(), who: Store.who(), what: what };
   Store.db.log.push(rec);

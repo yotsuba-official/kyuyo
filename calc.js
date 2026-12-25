@@ -168,6 +168,36 @@ KQ.ksAgg = function(rows){
   return by;
 };
 
+/* 現場ごとの特別な手当（設定 → 会社・就業）。給料の計算だけで使う数を出す。日報の管理画面と同じ数（allow・kanN・shikiN・tripD）は、変えない
+   rule.special ＝ [{ kind:"kan"（監督・指揮者。where＝区分）/"lead"（職長。where＝工事件名に入っている字）, where, who, unit（1日の金額）, others:"std"（ほかの人はふつうの金額）/"none"（ほかの人は付かない） }] */
+KQ.specialOf = function(S){ return ((S && S.rules && S.rules.special) || []).filter(function(x){ return x && x.where && x.who; }); };
+function payCounts(rows, S, get){
+  var sp = KQ.specialOf(S), live = rows.filter(function(r){ return !r.off; }), days = sp.map(function(){ return {}; });
+  function hit(x, r){ return x.kind === "kan" ? r.kubun === x.where : String(r.j || "").indexOf(x.where) >= 0; }
+  /* 職長：特別な現場の行を抜いてから、いつもの数え方をする */
+  var lead = live.filter(function(r){
+    var keep = true;
+    if (r.f) sp.forEach(function(x, i){ if (x.kind !== "lead" || !hit(x, r)) return; if (r.f === x.who) { days[i][r.d] = 1; keep = false; } else if (x.others === "none") keep = false; });
+    return keep;
+  });
+  KQ.leadAgg(lead, S).forEach(function(L){ get(L.f).allowP = L.sum; });
+  /* 監督・指揮者 */
+  var ks = [];
+  live.forEach(function(r){
+    if (!KQ.isKsRow(r)) return;
+    var x = sp.filter(function(q){ return q.kind === "kan" && hit(q, r); });
+    if (!x.length) { ks.push(r); return; }
+    var none = x.some(function(q){ return q.others === "none"; }), who = {}, o = Object.assign({}, r);
+    x.forEach(function(q){ who[q.who] = 1; if (r.kan === q.who || KQ.ksList(r.shiki).indexOf(q.who) >= 0) days[sp.indexOf(q)][r.d] = 1; });
+    if (who[o.kan] || none) { if (o.kan && !who[o.kan]) get(o.kan).noKs[r.d] = r.kubun; o.kan = ""; }
+    o.shiki = KQ.ksList(o.shiki).filter(function(n){ if (who[n]) return false; if (none) { get(n).noKs[r.d] = r.kubun; return false; } return true; });
+    if (KQ.isKsRow(o)) ks.push(o);
+  });
+  var K = KQ.ksAgg(ks);
+  Object.keys(K).forEach(function(n){ get(n).kanP = K[n].kan; get(n).shikiP = K[n].shiki; });
+  sp.forEach(function(x, i){ var n = Object.keys(days[i]).length; if (n) get(x.who).sp.push({ kind: x.kind, where: x.where, unit: num(x.unit), n: n }); });
+}
+
 /* ================= 時間のまとめ（1人ずつ・1か月）— kanri.html の aggPeople と同じ数え方 ================= */
 KQ.aggregate = function(rows, S){
   rows = (rows || []).filter(Boolean);
@@ -175,7 +205,8 @@ KQ.aggregate = function(rows, S){
   function get(n){
     return out[n] || (out[n] = { n: n, kinds: {}, wdNet: 0, hdNet: 0, late: 0, early: 0, total: 0,
       _d: {}, _trip: {}, _night: {}, _red: {}, _offSeen: {}, offMap: {}, offDates: {},
-      allow: 0, kanN: 0, shikiN: 0, leadDays: [], rows: [], offRows: [], k: "", shozoku: "" });
+      allow: 0, kanN: 0, shikiN: 0, leadDays: [], rows: [], offRows: [], k: "", shozoku: "",
+      kindsTrip: {}, allowP: 0, kanP: 0, shikiP: 0, sp: [], noKs: {}, _w: {}, _wd: {}, _le: {}, _tripW: {} });
   }
   rows.forEach(function(r){
     if (!r.n) return;
@@ -190,7 +221,7 @@ KQ.aggregate = function(rows, S){
       return;
     }
     var h = r.h || {};
-    KQ.PAPER_KINDS.forEach(function(k){ if (h[k]) p.kinds[k] = (p.kinds[k] || 0) + num(h[k]); });
+    KQ.PAPER_KINDS.forEach(function(k){ if (h[k]) { p.kinds[k] = (p.kinds[k] || 0) + num(h[k]); if (r.s) p.kindsTrip[k] = (p.kindsTrip[k] || 0) + num(h[k]); } });
     /* 遅刻・早退は、その行の平日の時間から先に引く。足りない分は休日の時間から引く */
     var wd = sumKinds(h, KQ.WD_KINDS), hd = sumKinds(h, KQ.HD_KINDS), le = num(r.late) + num(r.early);
     p.wdNet += Math.max(0, wd - le);
@@ -198,6 +229,8 @@ KQ.aggregate = function(rows, S){
     p.late += num(r.late); p.early += num(r.early);
     p.total += Math.max(0, sumKinds(h, KQ.PAPER_KINDS) - le);
     p._d[r.d] = 1;
+    p._w[r.d] = (p._w[r.d] || 0) + sumKinds(h, KQ.PAPER_KINDS); p._wd[r.d] = (p._wd[r.d] || 0) + wd; if (le) p._le[r.d] = 1;
+    if (r.s && sumKinds(h, KQ.PAPER_KINDS) - num(h["移動行き"]) - num(h["移動帰り"]) > 0) p._tripW[r.d] = 1;
     if (r.s) p._trip[r.d] = 1;
     if (r.y) p._night[r.d] = 1;
     if (KQ.redDayOf(r.d)) p._red[r.d] = 1;
@@ -206,8 +239,12 @@ KQ.aggregate = function(rows, S){
   KQ.leadAgg(rows, S).forEach(function(L){ var p = get(L.f); p.allow = L.sum; p.leadDays = L.days; });
   var ks = KQ.ksAgg(rows);
   Object.keys(ks).forEach(function(n){ var p = get(n); p.kanN = ks[n].kan; p.shikiN = ks[n].shiki; });
+  payCounts(rows, S, get);
   Object.keys(out).forEach(function(n){
     var p = out[n], k = p.kinds;
+    p.tripP = Object.keys(p._tripW).length;
+    /* 平日の時間が1日より短いのに、遅刻・早退・休みの印がない日（引くかどうかを、人が確かめる） */
+    p.short = Object.keys(p._wd).filter(function(d){ return p._wd[d] > 0 && p._w[d] < KQ.stdHours(d, S) && !p._le[d] && !p.offDates[d] && !KQ.redDayOf(d); }).sort().map(function(d){ return { d: d, h: r1(p._w[d]) }; });
     p.days = Object.keys(p._d).length;
     p.tripD = Object.keys(p._trip).length;
     p.nightD = Object.keys(p._night).length;
@@ -221,7 +258,7 @@ KQ.aggregate = function(rows, S){
     p.paidDays = p.offMap["有給"] || 0;
     p.absentDays = p.offMap["欠勤"] || 0;
     p.offDays = Object.keys(p.offDates).length;
-    delete p._d; delete p._trip; delete p._night; delete p._red; delete p._offSeen;
+    delete p._d; delete p._trip; delete p._night; delete p._red; delete p._offSeen; delete p._w; delete p._wd; delete p._le; delete p._tripW;
   });
   return out;
 };
@@ -277,7 +314,7 @@ KQ.nippoDiff = function(oldRows, newRows, S, empNames){
    日報は名前の字で人を結びつけているので、ここでも名前の字だけでくらべる（1字ちがえば別の人）。
    返すもの：self（自社で、隠していない人の数）／in（そのうち社員に入っている数）／add（まだ入っていない人）／
             skipped（対象外にした人）／hidden（日報で隠されたのに、社員では在籍中の人）／
-            missing（日報の名簿に同じ名前がない、在籍中の人。月給の人は、日報を出さないことがあるので数えない） */
+            missing（日報の名簿に同じ名前がない、在籍中の人） */
 KQ.rosterDiff = function(workers, emps, skip){
   var byName = {}, W = {}, sk = {}, out = { self: 0, "in": 0, add: [], skipped: [], hidden: [], missing: [] };
   (skip || []).forEach(function(n){ sk[n] = 1; });
@@ -294,7 +331,7 @@ KQ.rosterDiff = function(workers, emps, skip){
     var e = byName[n], w = W[n];
     if (e.active === false || e.leave) return;
     if (w && w.active === false) out.hidden.push(e);
-    else if (!w && e.payType !== "monthly") out.missing.push(e);
+    else if (!w) out.missing.push(e);
   });
   return out;
 };
@@ -303,7 +340,8 @@ KQ.rosterDiff = function(workers, emps, skip){
 KQ.emptyAtt = function(n){
   return { n: n, kinds: {}, wdNet: 0, hdNet: 0, late: 0, early: 0, total: 0, offMap: {}, offDates: {},
     allow: 0, kanN: 0, shikiN: 0, leadDays: [], rows: [], offRows: [], days: 0, tripD: 0, nightD: 0, redD: 0,
-    dates: [], wd: 0, hd: 0, ot: 0, ido: 0, otAll: 0, paidDays: 0, absentDays: 0, offDays: 0, k: "", shozoku: "" };
+    dates: [], wd: 0, hd: 0, ot: 0, ido: 0, otAll: 0, paidDays: 0, absentDays: 0, offDays: 0, k: "", shozoku: "",
+    kindsTrip: {}, allowP: 0, kanP: 0, shikiP: 0, tripP: 0, sp: [], noKs: {}, short: [] };
 };
 /* 日報が1枚もない平日（月〜金で祝日でない日）。until より先の日は見ない */
 KQ.missingWeekdays = function(att, ym, until){
@@ -500,6 +538,8 @@ KQ.defaultSettings = function(){
       dayHours: [{ from: "2000-01-01", h: 8 }, { from: "2027-01-01", h: 7 }],
       monthHours: 148.75,   /* 月給の人の「1時間あたり」を出すための、1か月の平均の時間（255日×7時間÷12） */
       monthDays: 21.25,     /* 月給の人の欠勤1日ぶんを出すための、1か月の平均の日数（255日÷12） */
+      lateBase: "all",      /* 月給の人の遅刻・早退の控除のもと：all＝基本給＋「残業の元」の手当／base＝基本給だけ */
+      special: [],          /* 現場ごとの特別な手当（payCounts を見る） */
       ot60: true,           /* 残業が月60時間を超えた分は、さらに25％増し（法律） */
       otAlert: 45,          /* 残業の警告ライン（時間／月） */
       round: "round",       /* 手当の1円未満：round＝四捨五入 */
@@ -521,10 +561,10 @@ KQ.defaultSettings = function(){
       { id: "kyujitsu", name: "休日出勤手当",     type: "time",  kinds: ["休日工場","休日現場"], mult: 1.35, net: "hd", side: "pay", taxable: true, koyo: true, on: true },
       { id: "ido",      name: "移動手当",         type: "time",  kinds: ["移動行き","移動帰り"], mult: 1, side: "pay", taxable: true, koyo: true, on: true },
       { id: "toppatsu", name: "突発手当",         type: "time",  kinds: ["突発"],  mult: 1.25, side: "pay", taxable: true, koyo: true, on: true },
-      { id: "shokucho", name: "職長手当",         type: "count", src: "allow",  unit: 0, side: "pay", taxable: true, koyo: true, on: true },
-      { id: "kantoku",  name: "監督手当",         type: "count", src: "kanN",   unit: 0, side: "pay", taxable: true, koyo: true, on: true },
-      { id: "shikisha", name: "指揮者手当",       type: "count", src: "shikiN", unit: 0, side: "pay", taxable: true, koyo: true, on: true },
-      { id: "shutcho",  name: "出張手当",         type: "count", src: "tripD",  unit: 0, side: "pay", taxable: true, koyo: true, on: true },
+      { id: "shokucho", name: "職長手当",         type: "count", src: "allowP", unit: 0, side: "pay", taxable: true, koyo: true, on: true },
+      { id: "kantoku",  name: "監督手当",         type: "count", src: "kanP",   unit: 0, side: "pay", taxable: true, koyo: true, on: true },
+      { id: "shikisha", name: "指揮者手当",       type: "count", src: "shikiP", unit: 0, side: "pay", taxable: true, koyo: true, on: true },
+      { id: "shutcho",  name: "出張手当",         type: "count", src: "tripP",  unit: 0, side: "pay", taxable: true, koyo: true, on: true },
       { id: "yakin",    name: "夜勤手当",         type: "count", src: "nightD", unit: 0, side: "pay", taxable: true, koyo: true, on: true },
       { id: "kyukai",   name: "休日（日・祝）手当", type: "count", src: "redD",  unit: 0, side: "pay", taxable: true, koyo: true, on: true },
       { id: "yakushoku",name: "役職手当",         type: "fixed", side: "pay", taxable: true,  koyo: true, inOT: true, on: true },
@@ -550,10 +590,40 @@ KQ.defaultSettings = function(){
     law: {}      /* 年ごとの税の表などを、画面から足した分（年次更新）。空なら、アプリに入っている表だけを使う */
   };
 };
-KQ.COUNT_SRC = { allow: "職長手当の人数（工数）", kanN: "監督の回数", shikiN: "指揮者の回数", tripD: "出張の日数",
+/* ================= 会社の決まりファイル =================
+   残業の金額・手当の単価・人の名前は、プログラムには書かない（この箱は公開）。別のファイルにして、画面から読みこむ（設定 → 支給・控除項目）。
+   形：{ kind:"kyuyo-company", name, items:{ 項目のid:{ 変える所だけ } }, rules:{ monthDays, monthHours, lateBase, special }, payType:"monthly" }
+   返すもの：{ ok, name, list:[{ name, from, to }]（変わる所）, S（入れかえた後の設定）, emps（給与形態を変える社員のid） } */
+KQ.itemText = function(i){
+  var f = function(x){ return Math.round(num(x)).toLocaleString("ja-JP"); };
+  if (i.on === false) return "使わない";
+  if (i.type === "time") return num(i.flat) > 0 ? "1時間 " + f(i.flat) + "円" + (num(i.flatTrip) > 0 && num(i.flatTrip) !== num(i.flat) ? "（出張の日 " + f(i.flatTrip) + "円）" : "") : (num(i.mult) > 0 ? "1時間あたりの金額 × " + i.mult : "未入力");
+  if (i.type === "count") return "1" + (/^allow/.test(i.src) ? "人 " : "回 ") + f(i.unit) + "円";
+  return "使う";
+};
+KQ.specialText = function(l){ return (l || []).map(function(x){ return x.where + "の" + (x.kind === "lead" ? "職長" : "監督・指揮者") + "：" + x.who + " 1日 " + Math.round(num(x.unit)).toLocaleString("ja-JP") + "円（ほかの人は" + (x.others === "none" ? "付かない" : "ふつうの金額") + "）"; }).join("／") || "なし"; };
+KQ.companyPlan = function(S, emps, file){
+  if (!file || file.kind !== "kyuyo-company" || !file.items || !file.rules) return { ok: false };
+  var N = JSON.parse(JSON.stringify(S)), list = [], R = file.rules, ids = [];
+  var add = function(n, a, b){ if (a !== b) list.push({ name: n, from: a, to: b }); };
+  N.payItems.forEach(function(i){
+    var x = file.items[i.id]; if (!x) return;
+    var a = KQ.itemText(i);
+    ["on", "flat", "flatTrip", "mult", "unit"].forEach(function(k){ if (x[k] !== undefined) i[k] = x[k]; });
+    add(i.name, a, KQ.itemText(i));
+  });
+  [["monthDays", "1か月の平均の日数（欠勤の控除）", "日"], ["monthHours", "1か月の平均の時間（遅刻・早退の控除）", "時間"]].forEach(function(q){
+    if (R[q[0]] === undefined) return; add(q[1], num(N.rules[q[0]]) + q[2], num(R[q[0]]) + q[2]); N.rules[q[0]] = num(R[q[0]]);
+  });
+  if (R.lateBase) { var lt = function(v){ return v === "base" ? "基本給だけ" : "基本給 ＋ 手当"; }; add("遅刻・早退の控除のもと", lt(N.rules.lateBase), lt(R.lateBase)); N.rules.lateBase = R.lateBase === "base" ? "base" : "all"; }
+  if (R.special) { add("現場ごとの特別な手当", KQ.specialText(N.rules.special), KQ.specialText(R.special)); N.rules.special = R.special.map(function(x){ return { kind: x.kind === "lead" ? "lead" : "kan", where: String(x.where || ""), who: String(x.who || ""), unit: num(x.unit), others: x.others === "none" ? "none" : "std" }; }); }
+  if (file.payType === "monthly") { ids = Object.keys(emps || {}).filter(function(k){ return emps[k].payType === "daily" && !(num(emps[k].base) > 0); }); if (ids.length) add("給与形態（金額が未入力の " + ids.length + "人）", "日給", "月給（日給月給）"); }
+  return { ok: true, name: file.name || "会社の決まり", list: list, S: N, emps: ids };
+};
+KQ.COUNT_SRC = { allowP: "職長手当の人数（工数）", kanP: "監督の回数（1日1回）", shikiP: "指揮者の回数（1日1回）", tripP: "出張の日数（移動だけの日を除く）", allow: "職長手当の人数（工数）", kanN: "監督の回数", shikiN: "指揮者の回数", tripD: "出張の日数",
   nightD: "夜勤の日数", redD: "日曜・祝日に出た回数", days: "出勤日数" };
 KQ.newEmployee = function(id){
-  return { id: id, no: "", name: "", nippoName: "", active: true, birth: "", join: "", leave: "", leaveWhy: "", sex: "", dept: "", city: "", addr: "", job: "", career: "", rosai: true, payType: "daily", base: 0,
+  return { id: id, no: "", name: "", nippoName: "", active: true, birth: "", join: "", leave: "", leaveWhy: "", sex: "", dept: "", city: "", addr: "", job: "", career: "", rosai: true, payType: "monthly", base: 0,
     unitOverride: 0, dep: null, taxType: "kou", shaho: { on: true, kenpoStd: 0, koseiStd: 0 }, koyo: true,
     jumin: 0, juminJune: 0, fixed: {}, unit: {}, memo: "", plan: [], done: {} };
 };
@@ -662,9 +732,11 @@ KQ.calcPay = function(emp, att, ctx){
     return fm(unit) + "円 × " + mult + " × " + fh(h) + "時間";
   };
   if (base <= 0) warn.push("基本給（日給・月給・時給）が未入力です");
+  /* 法律のめやすに使う「1時間あたり」。月給 ÷（1か月の平均の日数 × その月の1日の時間） */
+  var lawH = (num(rule.monthDays) || 1) * std, lawUnit = type === "monthly" ? (base + inOT) / lawH : unit, low = [];
   /* 最低賃金：基本給だけを1時間あたりにして、比べる（通勤・家族手当などは入れない決まり） */
   var mw = KQ.minWage(ym + "-" + pad2(KQ.lastDay(ym)), S);
-  var mwUnit = type === "monthly" ? base / mh : (type === "hourly" ? base : base / std);
+  var mwUnit = type === "monthly" ? base / lawH : (type === "hourly" ? base : base / std);
   if (mw > 0 && base > 0 && mwUnit < mw) warn.push("基本給の時間単価 " + fm(Math.floor(mwUnit)) + "円が、最低賃金 " + fm(mw) + "円を下回っています（手当を含めて確認してください）");
 
   var paidDays = man.yukyu != null && man.yukyu !== "" ? num(man.yukyu) : num(att.paidDays);
@@ -684,14 +756,28 @@ KQ.calcPay = function(emp, att, ctx){
     } else if (it.type === "time") {
       var hrs = it.net === "hd" ? num(att.hdNet) : sumKinds(att.kinds, it.kinds || []);
       if (it.ot) otHours += hrs;
-      if (hrs > 0) { amount = timeAmt(num(it.mult), hrs); note = timeNote(num(it.mult), hrs); }
+      var fl = it.net === "hd" ? 0 : num(it.flat);
+      if (hrs > 0 && fl > 0) {
+        /* 一律：1時間いくら。出張の日は、出張の金額（空なら同じ） */
+        var ft = num(it.flatTrip) || fl, ht = sumKinds(att.kindsTrip || {}, it.kinds || []), hn = hrs - ht;
+        amount = yen(fl * hn + ft * ht);
+        note = ft === fl || !ht ? fm(fl) + "円 × " + fh(hrs) + "時間" : (hn > 0 ? fm(fl) + "円 × " + fh(hn) + "時間 ＋ " : "") + "出張 " + fm(ft) + "円 × " + fh(ht) + "時間";
+        if (num(it.mult) > 1 && base > 0) { var need = Math.ceil(lawUnit * num(it.mult) * hrs - 1e-6); if (amount < need) { low.push({ id: it.id, name: it.name, amount: amount, need: need }); note += "（法律のめやす " + fm(need) + "円）"; } }
+      }
+      else if (hrs > 0) { amount = timeAmt(num(it.mult), hrs); note = timeNote(num(it.mult), hrs); if (!(num(it.mult) > 0)) { show = true; warn.push(it.name + "：" + fh(hrs) + "時間ありますが、金額の決まりが未入力です（設定 → 支給・控除項目）"); } }
     } else if (it.type === "count") {
       var cnt = num(att[it.src]);
       var u = emp.unit && emp.unit[it.id] != null && emp.unit[it.id] !== "" ? num(emp.unit[it.id]) : num(it.unit);
       if (cnt > 0) {
         amount = yen(u * cnt); note = fm(u) + "円 × " + fh(cnt) + (it.src === "allow" ? "人" : "回");
+        if (it.src === "tripP" && num(att.tripD) > cnt) note += "（移動だけの " + fh(att.tripD - cnt) + "日は付かない）";
         if (u <= 0) { show = true; warn.push(it.name + "：" + fh(cnt) + (it.src === "allow" ? "人" : "回") + "ありますが、1回の金額が0円です（設定 → 手当の一覧で金額を入れるか、「使う」を外します）"); }
       }
+      /* 現場ごとの特別な手当を、同じ行に足す（職長 → 職長手当、監督・指揮者 → 監督手当） */
+      (att.sp || []).filter(function(x){ return (x.kind === "lead" && it.src === "allowP") || (x.kind === "kan" && it.src === "kanP"); }).forEach(function(x){
+        amount += yen(x.unit * x.n); note += (note ? " ＋ " : "") + x.where + " " + fm(x.unit) + "円 × " + fh(x.n) + "日";
+      });
+      if (it.src === "kanP" && att.noKs && Object.keys(att.noKs).length) { show = true; note += (note ? "　" : "") + "（" + att.noKs[Object.keys(att.noKs)[0]] + "の " + Object.keys(att.noKs).length + "日は、手当の対象外の人です）"; }
     } else if (it.type === "fixed") {
       amount = fixedOf(it.id); note = amount ? "毎月決まった金額" : "";
     } else if (it.type === "absence") {
@@ -701,7 +787,10 @@ KQ.calcPay = function(emp, att, ctx){
       }
     } else if (it.type === "lateearly") {
       var le = num(att.late) + num(att.early);
-      if (type === "monthly" && le > 0) { amount = -yen(unit * le); note = fm(unit) + "円 × 遅刻・早退 " + fh(le) + "時間"; }
+      if (type === "monthly" && le > 0) {
+        var lu = rule.lateBase === "base" ? baseUnit : unit;
+        amount = -yen(lu * le); note = fm(lu) + "円（月給 ÷ " + rule.monthHours + "時間）× 遅刻・早退 " + fh(le) + "時間";
+      }
     } else if (it.type === "manual") {
       note = "その月だけ手で入れる";
     }
@@ -797,7 +886,7 @@ KQ.calcPay = function(emp, att, ctx){
   if (net < 0) warn.push("差引支給額がマイナスです");
 
   return { empId: emp.id, name: emp.name, no: emp.no || "", payType: type, ym: ym, payDate: payDate, premYm: premYm,
-    unit: unit, unitNote: unitNote, std: std, pay: pay, ded: dedAll, gross: gross, taxable: taxable, nontax: nontax,
+    unit: unit, unitNote: unitNote, std: std, low: low, pay: pay, ded: dedAll, gross: gross, taxable: taxable, nontax: nontax,
     shahoTotal: shahoTotal, taxBase: taxBase, tax: taxLine.amount, nencho: nen, dedTotal: dedTotal, net: net, paidDays: paidDays,
     otHours: otHours, warn: warn, memo: man.memo || "", dep: emp.dep == null || emp.dep === "" ? null : num(emp.dep), taxType: emp.taxType || "kou",
     plans: (emp.planUsed || []).map(KQ.planText),

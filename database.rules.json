@@ -3,8 +3,28 @@
     ".read": false,
     ".write": false,
     "data": {
-      ".read": "auth != null && root.child('admins/' + auth.uid).exists()",
-      ".write": "auth != null && root.child('admins/' + auth.uid).exists()"
+      ".read": "auth != null && (root.child('admins/' + auth.uid).exists() || root.child('devices/' + auth.uid).exists())",
+      ".write": "auth != null && (root.child('admins/' + auth.uid).exists() || root.child('devices/' + auth.uid).exists())",
+      "lock": {
+        "salt": {
+          ".read": "auth != null"
+        }
+      }
+    },
+    "gate": {
+      "try": {
+        ".read": "auth != null && (root.child('admins/' + auth.uid).exists() || root.child('devices/' + auth.uid).exists())",
+        ".write": "auth != null && (root.child('admins/' + auth.uid).exists() || root.child('devices/' + auth.uid).exists() || (newData.exists() && newData.child('uid').val() === auth.uid && newData.child('at').val() === now && newData.child('h').isString() && newData.child('h').val().length === 64 && newData.child('n').isNumber() && newData.child('n').val() <= 10 && ((!data.child('n').exists() && newData.child('n').val() === 1) || (data.child('n').exists() && newData.child('n').val() === data.child('n').val() + 1))))",
+        "n": {
+          ".read": "auth != null"
+        }
+      }
+    },
+    "devices": {
+      ".read": "auth != null && (root.child('admins/' + auth.uid).exists() || root.child('devices/' + auth.uid).exists())",
+      "$uid": {
+        ".write": "auth != null && (((root.child('admins/' + auth.uid).exists() || root.child('devices/' + auth.uid).exists()) && (!newData.exists() || data.exists() || auth.uid === $uid)) || (auth.uid === $uid && !data.exists() && newData.exists() && root.child('gate/try/uid').val() === auth.uid && root.child('data/lock/hash').isString() && root.child('gate/try/h').val() === root.child('data/lock/hash').val()))"
+      }
     },
     "admins": {
       "$uid": {
